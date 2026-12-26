@@ -1,9 +1,8 @@
 """Plot training logs and held-out evaluations of all runs in results/ (CPU only).
 
-For every method, one line per seed: OUT/METHOD_performance.png, METHOD_losses.png (one panel per
-critic) and METHOD_heldout.png. With several methods also OUT/compare_*.png, one line per method,
-averaged over its seeds and ensemble members. Faint lines are the raw log, strong lines a running
-mean.
+For every method, one line per seed in the performance, loss and flight plots. Comparison
+plots aggregate seeds and ensemble members, with dashed lines past the first eight colors.
+Faint lines show the raw log and strong lines show a running mean.
 """
 
 import argparse
@@ -26,26 +25,54 @@ ROOT = Path(__file__).resolve().parents[2]
 CORE = ("dnav", "single", "ensemble_mean", "mc_sum", "mc_ensemble", "single_wide", "mc_wide",
         "mc_pcgrad")
 COLORS = ("#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647")
+# Past the first eight methods: further colors, drawn dashed.
+EXTRA_COLORS = ("#8c564b", "#17becf", "#9a9a00", "#000000", "#b0179b", "#003f7f", "#ff9e8a",
+                "#7f7f7f", "#7ab800", "#b39ddb")
 SMOOTH_UPDATES = 200
 COLUMNS = 4
 PERFORMANCE = {  # log key: title
-    "reward_total": "Total reward per step", "reward_goal": "Goal reward per step",
-    "reward_safety": "Safety reward per step", "reward_effort": "Effort reward per step",
-    "episode_total": "Total reward per episode", "success": "Success rate (at goal at the end)",
-    "collision": "Crash rate", "timeout": "Timeout rate",
-    "episode_closest_goal_m": "Closest distance to goal (m)",
-    "episode_path_m": "Distance flown (m)", "speed_mps": "Mean speed (m/s)",
-    "episode_clearance_m": "Smallest obstacle distance (m)",
-    "episode_top_speed_mps": "Top speed (m/s)", "episode_max_tilt_deg": "Largest tilt (deg)",
-    "episode_max_spin_rps": "Fastest rotation (rad/s)"}
+    "reward_total": "Total Reward per Step", "reward_goal": "Goal Reward per Step",
+    "reward_safety": "Safety Reward per Step", "reward_effort": "Effort Reward per Step",
+    "episode_total": "Total Reward per Episode", "success": "Success Rate",
+    "collision": "Collision Rate", "timeout": "Timeout Rate",
+    "episode_closest_goal_m": "Closest Distance to Goal (m)",
+    "episode_path_m": "Distance Flown (m)", "speed_mps": "Mean Speed (m/s)",
+    "episode_clearance_m": "Minimum Surface Clearance (m)",
+    "episode_top_speed_mps": "Top Speed (m/s)", "episode_max_tilt_deg": "Maximum Tilt (deg)",
+    "episode_max_spin_rps": "Maximum Rotation Rate (rad/s)"}
 LOSSES = {  # log key before "/": title; keys with one entry per critic get one panel each
-    "actor_loss": "Actor loss", "critic_loss": "Critic loss",
-    "explained_variance": "Explained variance", "value_mae": "Value error (reward units)",
-    "value": "Mean value (reward units)", "critic_grad_norm": "Critic gradient norm",
-    "actor_grad_norm": "Actor gradient norm", "entropy": "Policy entropy (nats)",
-    "kl": "KL per update (nats)", "clip_fraction": "Clipped share of samples"}
-HELDOUT = {"success": "Success rate (goal reached)", "collision": "Crash rate",
-           "timeout": "Timeout rate", "closest_goal_m": "Median closest distance to goal (m)"}
+    "actor_loss": "Actor Loss", "critic_loss": "Critic Loss",
+    "explained_variance": "Explained Variance", "value_mae": "Value Error (Reward Units)",
+    "value": "Mean Value (Reward Units)", "critic_grad_norm": "Critic Gradient Norm",
+    "actor_grad_norm": "Actor Gradient Norm", "entropy": "Policy Entropy (nats)",
+    "kl": "KL per Update (nats)", "clip_fraction": "Clipped Sample Share"}
+HELDOUT = {"success": "Success Rate", "collision": "Collision Rate",
+           "timeout": "Timeout Rate", "closest_goal_m": "Median Closest Distance to Goal (m)"}
+TRAIN_MOTION = {
+    "episode_jerk_rms_mps3": "Mean Flight RMS Jerk (m/s³)",
+    "episode_jerk_peak_mps3": "Mean Flight Peak Jerk (m/s³)",
+    "episode_near_surface_s": "Near-Surface Time (s)",
+    "episode_open_low_speed_s": "Low-Speed Time in Open Space (s)",
+    "episode_inverted_s": "Near-180° Inversion Time (s)",
+    "episode_powered_dive_s": "Powered Inverted Descent Time (s)",
+    "episode_peak_descent_mps": "Peak Descent Speed (m/s)",
+    "hit_static": "Static Obstacle Collision Rate", "hit_moving": "Moving Obstacle Collision Rate",
+    "hit_room": "Room Boundary Collision Rate"}
+HELDOUT_MOTION = {
+    "arrival_jerk_rms_mps3": "Median RMS Jerk on Arrivals (m/s³)",
+    "arrival_jerk_peak_mps3": "Median Peak Jerk on Arrivals (m/s³)",
+    "arrival_time_s": "Median Arrival Time (s)", "early_collision": "Early Collision Rate (≤ 2 s)",
+    "quick_arrival": "Arrival Rate Within 10 s",
+    "timeout_progress_m": "Median Progress on Timeouts (m)",
+    "open_low_speed_s": "Median Low-Speed Time in Open Space (s)",
+    "arrival_clearance_m": "Median Minimum Clearance on Arrivals (m)",
+    "arrival_near_surface_s": "Median Near-Surface Time on Arrivals (s)",
+    "descent_inverted_s": "Median Inversion Time on Descending Arrivals (s)",
+    "descent_powered_dive_s": "Median Powered Dive Time on Descending Arrivals (s)",
+    "descent_powered_dive_share": "Powered Dive Share of Descending Arrivals",
+    "descent_peak_descent_mps": "Median Peak Speed on Descending Arrivals (m/s)"}
+TITLE_WORDS = {"dnav": "D-NAV", "mc": "MC", "pcgrad": "PCGrad", "cagrad": "CAGrad",
+               "mgda": "MGDA", "upgrad": "UPGrad", "config": "ConFIG"}
 Curve = dict[float, float]  # x: y
 Line = tuple[str, str, list[dict]]  # label, color, runs
 
@@ -93,10 +120,28 @@ def is_outcome(flight: dict, key: str) -> bool:
     return flight["outcome"].startswith("hit_" if key == "collision" else key)
 
 
-def score(flights: list[dict], key: str) -> float:
-    if key == "closest_goal_m":
-        return float(np.median([f[key] for f in flights]))
-    return sum(is_outcome(f, key) for f in flights) / len(flights)
+def score(flights: list[dict], key: str) -> float | None:
+    if key in ("success", "collision", "timeout"):
+        return sum(is_outcome(f, key) for f in flights) / len(flights)
+    if key == "early_collision":
+        return sum(is_outcome(f, "collision") and f["time_s"] <= 2 for f in flights) / len(flights)
+    if key == "quick_arrival":
+        return sum(is_outcome(f, "success") and f["time_s"] <= 10 for f in flights) / len(flights)
+    if key == "timeout_progress_m":
+        values = [max(0, f["straight_m"] - f["closest_goal_m"])
+                  for f in flights if is_outcome(f, "timeout")]
+    else:
+        if key.startswith("arrival_"):
+            key = key.removeprefix("arrival_")
+            flights = [f for f in flights if is_outcome(f, "success")]
+        elif key.startswith("descent_"):
+            key = key.removeprefix("descent_")
+            flights = [f for f in flights if is_outcome(f, "success") and f["climb_m"] <= -5]
+        if key == "powered_dive_share":
+            measured = [f["powered_dive_s"] for f in flights if f.get("powered_dive_s") is not None]
+            return sum(seconds >= 0.1 for seconds in measured) / len(measured) if measured else None
+        values = [f[key] for f in flights if f.get(key) is not None]
+    return float(np.median(values)) if values else None
 
 
 # ── Drawing ──────────────────────────────────────────────────────────────────
@@ -124,7 +169,9 @@ def draw(ax: plt.Axes, label: str, color: str, curves: list[Curve], span: float 
         values = np.array([[c[x] for x in shared] for c in strong])
         ax.fill_between(shared, values.min(0), values.max(0), color=color, alpha=0.18, lw=0)
         line = dict(zip(shared, values.mean(0)))
-    ax.plot(*zip(*line.items()), color=color, lw=2, label=label, marker=marker, ms=4)
+    marker = marker or ("o" if len(line) == 1 else "")
+    ax.plot(*zip(*line.items()), color=color, lw=2, label=label, marker=marker, ms=4,
+            ls="--" if color in EXTRA_COLORS else "-")
 
 
 def make_figure(title: str, panels: list[tuple[str, str]]) -> tuple[plt.Figure, list[plt.Axes]]:
@@ -148,9 +195,12 @@ def save(fig: plt.Figure, axes: list[plt.Axes], path: Path) -> None:
     for ax in axes:
         entries |= {label: handle for handle, label in zip(*ax.get_legend_handles_labels())}
     height = fig.get_figheight()
-    fig.tight_layout(rect=(0, 0.5 / height, 1, 1 - 0.45 / height))
+    columns = min(len(entries), 9) or 1
+    legend_in = 0.3 + 0.25 * -(-len(entries) // columns)
+    fig.tight_layout(rect=(0, legend_in / height, 1, 1 - 0.45 / height))
     if entries:
-        fig.legend(entries.values(), entries, loc="lower center", ncols=len(entries), fontsize=12)
+        fig.legend(entries.values(), entries, loc="lower center", ncols=columns, fontsize=12,
+                   handlelength=3)
     fig.savefig(path, dpi=110, facecolor="white")
     plt.close(fig)
     print(path)
@@ -189,35 +239,44 @@ def loss_panels(lines: list[Line]) -> dict[str, str]:
     for prefix, title in LOSSES.items():
         parts = [key for key in found if key.startswith(f"{prefix}/")]
         if prefix in found and len(parts) != 1:  # a single part equals the total
-            panels[prefix] = f"{title}, all critics" if parts and "critic" in prefix else title
+            panels[prefix] = f"{title}, All Critics" if parts and "critic" in prefix else title
         for key in parts:
             critic = key.split("/")[1].replace("_", " ")
             is_only = len(parts) == 1 and critic in ("total", "shared")
-            panels[key] = title if is_only else f"{title}: {critic}"
+            panels[key] = title if is_only else f"{title} — {critic.title()}"
     return panels
 
 
-def plot_heldout(title: str, lines: list[Line], path: Path) -> None:
-    """Top row: all densities over training. Bottom row: newest checkpoint by density."""
-    panels = [(name, "Update") for name in HELDOUT.values()]
-    panels += [(f"{name.split(' (')[0]}, newest checkpoint", "Obstacle density (% of the room)")
-               for name in HELDOUT.values()]
+def plot_heldout(title: str, lines: list[Line], path: Path,
+                 metrics: dict[str, str] = HELDOUT, *, by_density: bool = True) -> None:
+    """Development metrics over time and optionally the newest checkpoint by density."""
+    available = {key: name for key, name in metrics.items() if by_density or
+                 any(score(e["flights"], key) is not None for _, _, runs in lines for run in runs
+                     for e in run["eval"])}
+    if not available:
+        return
+    panels = [(name, "Update") for name in available.values()]
+    if by_density:
+        panels += [(f"{name.split(' (')[0]}, Newest Checkpoint", "Obstacle Density (% of Room)")
+                   for name in available.values()]
     fig, axes = make_figure(title, panels)
     for label, color, runs in lines:
         shared = set.intersection(*[{e["update"] for e in run["eval"]} for run in runs])
-        for ax, key in zip(axes, HELDOUT):
-            draw(ax, label, color, [{e["update"]: score(e["flights"], key) for e in run["eval"]}
-                                    for run in runs], marker="o")
-        if not shared:
+        for ax, key in zip(axes, available):
+            curves = [{e["update"]: value for e in run["eval"]
+                       if (value := score(e["flights"], key)) is not None} for run in runs]
+            draw(ax, label, color, curves, marker="o")
+        if not by_density or not shared:
             continue
-        for ax, key in zip(axes[len(HELDOUT):], HELDOUT):
+        for ax, key in zip(axes[len(available):], available):
             curves = []
             for run in runs:
                 newest = next(e for e in run["eval"] if e["update"] == max(shared))
                 groups = defaultdict(list)
                 for flight in newest["flights"]:
                     groups[int(flight["map"].split("_")[1]) / 10].append(flight)
-                curves.append({x: score(groups[x], key) for x in sorted(groups)})
+                curves.append({x: value for x in sorted(groups)
+                               if (value := score(groups[x], key)) is not None})
             draw(ax, label, color, curves, marker="o")
     save(fig, axes, path)
 
@@ -226,7 +285,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--results", type=Path, default=ROOT / "results")
-    parser.add_argument("--methods", nargs="+", help="default: all, up to eight")
+    parser.add_argument("--methods", nargs="+", help="default: all")
     parser.add_argument("--split", choices=("dev", "test"), default="dev")
     parser.add_argument("--out", type=Path, default=ROOT / "results/plots")
     args = parser.parse_args()
@@ -239,20 +298,29 @@ def main() -> None:
 
     groups = {name: [(f"seed {seed}", COLORS[seed % len(COLORS)], [run])
                      for seed, run in sorted(seeds.items())] for name, seeds in runs.items()}
-    if 1 < len(runs) <= len(COLORS):
+    palette = COLORS + EXTRA_COLORS
+    if 1 < len(runs) <= len(palette):
         colors = {name: color for name, color in zip(CORE, COLORS) if name in runs}
-        free = [color for color in COLORS if color not in colors.values()]
+        free = [color for color in palette if color not in colors.values()]
         colors |= dict(zip((name for name in runs if name not in CORE), free))
         groups["compare"] = [(name, colors[name], [merge_members(run) for run in seeds.values()])
                              for name, seeds in runs.items()]
-    elif len(runs) > len(COLORS):
-        print(f"no comparison: {len(runs)} methods, choose up to {len(COLORS)} with --methods")
+    elif len(runs) > len(palette):
+        print(f"no comparison: {len(runs)} methods, choose up to {len(palette)} with --methods")
     for name, lines in groups.items():
-        plot_log(f"Training performance: {name}", lines, PERFORMANCE,
+        label = " ".join(TITLE_WORDS.get(part, part.title()) for part in name.split("_"))
+        plot_log(f"Training Performance — {label}", lines, PERFORMANCE,
                  args.out / f"{name}_performance.png")
-        plot_log(f"Training losses: {name}", lines, loss_panels(lines),
+        plot_log(f"Training Losses — {label}", lines, loss_panels(lines),
                  args.out / f"{name}_losses.png")
-        plot_heldout(f"Held-out maps: {name}", lines, args.out / f"{name}_heldout.png")
+        plot_heldout(f"Held-Out Maps — {label}", lines, args.out / f"{name}_heldout.png")
+        plot_heldout(f"Held-Out Flight Motion — {label}", lines,
+                     args.out / f"{name}_heldout_motion.png", HELDOUT_MOTION, by_density=False)
+        motion = {key: title for key, title in TRAIN_MOTION.items()
+                  if any(log_curve(run, key) for _, _, runs in lines for run in runs)}
+        if motion:
+            plot_log(f"Training Flight Motion — {label}", lines, motion,
+                     args.out / f"{name}_motion.png")
 
 
 if __name__ == "__main__":

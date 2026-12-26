@@ -67,16 +67,27 @@ def slew(task: TaskConfig, change: Tensor) -> Tensor:
 
 
 def channel_rewards(task: TaskConfig, old_goal_m: Tensor, goal_m: Tensor, is_goal: Tensor,
-                    is_hit: Tensor, clearance_m: Tensor, change: Tensor) -> Tensor:
+                    is_hit: Tensor, clearance_m: Tensor, change: Tensor, *,
+                    is_timeout: Tensor | None = None, jerk_mps3: Tensor | None = None) -> Tensor:
     """[N, 3] in config.CHANNELS order (docs/REWARD_DESIGN.md).
 
-    The potential ends at 0 in the goal and in a crash, so shaping never changes which policy is
-    best.
+    The potential ends at zero for each genuine terminal event.
     """
-    after = torch.where(is_goal | is_hit, 0.0, potential(task, goal_m))
+    terminal = is_goal | is_hit
+    timeout_penalty = 0.0
+    if task.deadline_terminal and is_timeout is not None:
+        expired = is_timeout & ~terminal
+        terminal = terminal | expired
+        timeout_penalty = task.timeout_cost * expired
+    after = torch.where(terminal, 0.0, potential(task, goal_m))
     shaping = PPOConfig.gamma * after - potential(task, old_goal_m)
     near = (1 - clearance_m / task.near_m).clamp(0, 1)
+    effort = task.slew_cost * slew(task, change)
+    if task.jerk_cost and jerk_mps3 is not None:
+        # Smooth and bounded even for a very abrupt acceleration change.
+        jerk_share = 1 - (1 + (jerk_mps3 / task.jerk_scale_mps3).square()).reciprocal()
+        effort = effort + task.jerk_cost * jerk_share
     return torch.stack([
-        task.goal_reward * is_goal + shaping - task.time_cost * task.dt_s,
-        -task.hit_cost * is_hit - task.near_cost * task.dt_s * near.square(),
-        -task.slew_cost * task.dt_s * slew(task, change)], -1)
+        task.goal_reward * is_goal - timeout_penalty + shaping - task.time_cost * task.dt_s,
+        -task.hit_cost * is_hit - task.near_cost * task.dt_s * near.pow(task.near_power),
+        -task.dt_s * effort], -1)

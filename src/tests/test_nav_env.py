@@ -8,7 +8,7 @@ import torch
 
 import config as Config
 from src.env.cube_world import CubeWorld
-from src.env.nav_env import OUTCOMES, TIMEOUT, NavEnv
+from src.env.nav_env import MOTION_KEYS, OUTCOMES, TIMEOUT, NavEnv
 from src.maps.config import MapConfig
 from src.maps.generate import generate_map
 from src.tests.free_drones import FreeDrones
@@ -74,6 +74,24 @@ def test_time_limit_is_not_a_failure(maps):
     assert env.episodes[0][0, 0] == TIMEOUT and env.steps.item() == 0
 
 
+@pytest.mark.parametrize("goal,expected", [([9., 0., 10.], "timeout"),
+                                          ([0.3, 0., 10.], "success"),
+                                          ([0., 0., 0.05], "hit_room")])
+def test_agile_deadline_is_terminal_and_preserves_event_precedence(maps, goal, expected):
+    task = replace(Config.TASK_PRESETS["agile"], max_steps=1, num_rays=800)
+    env = make_env(maps, 1, task)
+    env.world.static_center[:] = 1e6
+    env.world.blocks["path_start"][:] = env.world.blocks["path_end"][:] = 1e6
+    start = [0., 0., 0.05 if expected == "hit_room" else 10.]
+    begin_at(env, start, goal)
+    assert env.observe(env.ids)["state"][0, -1].item() == 1
+    step = env.step(HOVER)
+    assert step.terminated.item() and step.done_ids.tolist() == [0]
+    assert OUTCOMES[int(env.episodes[0][0, 0])] == expected
+    assert step.final_obs["state"][0, -1].item() == 0
+    assert step.obs["state"][0, -1].item() == 1
+
+
 def test_ending_one_episode_leaves_the_others_alone(maps):
     env, other = make_env(maps, 4), make_env(maps, 4)
     env.steps[2] = TASK.max_steps
@@ -85,3 +103,18 @@ def test_ending_one_episode_leaves_the_others_alone(maps):
         torch.testing.assert_close(a.obs[key][keep], b.obs[key][keep], atol=1e-5, rtol=0)
         torch.testing.assert_close(a.final_obs[key][0], b.obs[key][2], atol=1e-5, rtol=0)
         assert not torch.equal(a.obs[key][2], b.obs[key][2])
+
+
+def test_resuming_a_legacy_flight_omits_partial_motion_metrics(maps):
+    env = make_empty_env(maps)
+    begin_at(env, [0., 0., 10.], [9., 0., 10.])
+    env.advance(HOVER)
+    saved = copy.deepcopy(env.state_dict())
+    for key in (*MOTION_KEYS, "jerk_sq_sum", "motion_steps"):
+        del saved["tensors"][key]
+    env.load_state_dict(saved)
+    env.advance(HOVER)
+    assert all(torch.isnan(getattr(env, key)).item() for key in MOTION_KEYS)
+    begin_at(env, [0., 0., 10.], [9., 0., 10.])
+    env.advance(HOVER)
+    assert all(torch.isfinite(getattr(env, key)).item() for key in MOTION_KEYS)

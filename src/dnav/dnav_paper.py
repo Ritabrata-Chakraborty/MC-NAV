@@ -123,7 +123,7 @@ class Encoder(nn.Module):
             nn.Flatten(), nn.Linear(432, width), nn.LayerNorm(width))
         self.point_encoder = make_mlp([3, 32, 8])
         self.diff_mlp = make_mlp([8 * task.num_frames, 64, 8])
-        self.state_encoder = make_mlp([acro.STATE_DIM, 32])  # width assumed
+        self.state_encoder = make_mlp([acro.STATE_DIM + int(task.deadline_terminal), 32])
         self.trunk = make_mlp([width + 16 * task.num_bins + 32, 2 * width, width])
 
     def forward(self, obs: dict[str, Tensor]) -> Tensor:

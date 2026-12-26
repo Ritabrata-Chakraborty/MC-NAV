@@ -318,15 +318,17 @@ class PPO(nn.Module):
         critic_loss = critic_losses.sum()
 
         self.optim.zero_grad(set_to_none=True)
+        # Detached: a log that keeps its graph alive can break _record (seen with CAGrad).
         log = {"actor_loss": losses.sum(), "critic_loss": critic_loss, "entropy": entropy,
                "kl": (ratio - 1 - log_ratio).mean(),
                "clip_fraction": ((ratio - 1).abs() > clip).float().mean()}
         log |= {f"critic_loss/{name}": v for name, v in zip(self.critic_names, critic_losses)}
+        log = {k: v.detach() for k, v in log.items()}
         other_loss = critic_loss - self.ppo.entropy_coef * entropy
         if self.combiner is None:
             (losses.sum() + other_loss).backward()
             return log, None
-        log |= {f"actor_loss/{name}": v for name, v in zip(self.objectives, losses)}
+        log |= {f"actor_loss/{name}": v for name, v in zip(self.objectives, losses.detach())}
         jacobian = self._objective_gradients(losses)
         other_loss.backward()
         return log, jacobian
