@@ -1,0 +1,5 @@
+# Packages the lab's Isaac Sim image lacks; installed in .cache/py.
+torchjd[quadprog_projector,cagrad]==0.18.2
+matplotlib
+pillow
+pytest

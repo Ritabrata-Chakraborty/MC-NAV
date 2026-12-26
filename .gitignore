@@ -1,46 +1,9 @@
-# Byte-compiled / cache
+external/
+papers/
+results/
+.cache/
 __pycache__/
-*.py[cod]
-*$py.class
 .pytest_cache/
-.mypy_cache/
 .ruff_cache/
-
-# Virtual environments
-.venv/
-venv/
-env/
-
-# IDE / editor
-.idea/
-*.swp
-*.swo
-*~
-
-# AI agents
-.claude/
-.vscode/
-.cursor/
-.codex/
-.code/
-
-# Experiments
-experiments/
-experiments.bak/
-research/
-
-# OS
-.DS_Store
-Thumbs.db
-ehthumbs.db
-
-# Weights & Biases
-wandb/
-
-# Jupyter
-.ipynb_checkpoints/
-
-# Logs and coverage
-*.log
-.coverage
-htmlcov/
+*.pt
+temp/
