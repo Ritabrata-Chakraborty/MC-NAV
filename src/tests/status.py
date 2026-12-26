@@ -10,7 +10,7 @@ SPARSE = 3  # the sparsest densities get their own held-out numbers
 
 
 def mean(rows: list[dict], key: str) -> float:
-    values = [row[key] for row in rows if row[key] is not None]
+    values = [row[key] for row in rows if row.get(key) is not None]
     return sum(values) / len(values) if values else float("nan")
 
 
@@ -40,6 +40,10 @@ def show(run: Path) -> None:
               f"{mean(recent, 'collision'):.1%} crashed, {mean(recent, 'timeout'):.1%} timed out, "
               f"closest {mean(recent, 'episode_closest_goal_m'):.1f} m, "
               f"KL {mean(recent, 'kl'):.3f}, clipped {mean(recent, 'clip_fraction'):.0%}")
+        if any(row.get("episode_jerk_rms_mps3") is not None for row in recent):
+            print(f"  motion: RMS jerk {mean(recent, 'episode_jerk_rms_mps3'):.1f} m/s³, "
+                  f"near surfaces {mean(recent, 'episode_near_surface_s'):.2f} s, "
+                  f"low speed in open space {mean(recent, 'episode_open_low_speed_s'):.2f} s")
     evals = [json.loads(path.read_text()) for path in sorted(run.glob("eval/dev/*.json"))]
     for result in evals:
         if result["update"] % 500 == 0 or result is evals[-1]:

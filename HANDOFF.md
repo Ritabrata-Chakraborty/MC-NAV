@@ -4,10 +4,41 @@
   thrust and body-rate commands, in closed 40 m rooms (`docs/BENCHMARK_PLAN.md`, a proposal).
 - **How to run and report:** `docs/RUN_PROMPT.md` holds the prompt, the decision rules and the
   method order. `scripts/status.sh` shows progress, lab use and disk.
-- **Running:** group 4, seed 0, default settings, on the lab since 2026-12-25 22:49: `mc_gamma`, `mc_norm_gamma`,
-  `mc_lagrange`; containers `mcnav-METHOD_s0`, `mcnav-eval_METHOD`. If one stops early, `scripts/run_group.sh METHOD 0`
-  on the lab resumes it. Next, one per free slot: group 5 of "Method order" in `docs/RUN_PROMPT.md`. Reports every
-  500 updates are in `results/UPDATES.md`. Started by the standing order, since the new reward is not decided.
+- **Agile pilot available (2026-12-26):** `REWARD_PRESET=agile scripts/run_group.sh mc_sum 0`
+  creates a run under `results/agile/`. It uses a terminal 20 s deadline, an observed clock,
+  +55 arrival, −15 contact, −9 timeout, a cubic proximity cost and bounded measured jerk cost.
+  Pilot gains and learned 180° powered descents still need paired development evaluation.
+  Monitoring now records jerk, clearance exposure, low-speed time, inversion and powered
+  descent. The lab Docker suite passed 145 tests and the agile preset completed a 10-update
+  Isaac smoke run in `temp/agile-telemetry-check`. [Pilot plan](docs/AGILE_FLIGHT_PLAN.md)
+- **Monitoring check:** a fresh legacy `mc_sum` checkpoint-5,000 replay recorded 101 arrivals
+  in 160 development flights and a median RMS jerk of 78.0 m/s³ on arrivals. The motion plots
+  and replay JSON are in `results/agile_monitoring_preview/` on the laptop.
+- **Running:** seed 0, default settings, containers `mcnav-METHOD_s0`, `mcnav-eval_METHOD`: `mc_cagrad`
+  (since 2026-12-26 06:00), `mc_mgda` (07:07), `mc_upgrad` (10:37). If one stops early,
+  `scripts/run_group.sh METHOD 0` on the lab resumes it. Next free slot: `mc_config`, then seeds 1 and 2 of
+  groups 1-3 and `single` ("Method order" in `docs/RUN_PROMPT.md`). Reports every 500 updates are in
+  `results/UPDATES.md`. Started by the standing order, since the new reward is not decided.
+- **`ensemble_min` s0 finished 2026-12-26 ~10:36:** 5,000 updates, 21 evaluations, no NaN or traceback. Held-out
+  48.8% at 5,000, 75.0% on sparse maps; mean from 4,000 on 48.6% (sparse 71.7%), above `single` (43.6%) and below
+  `mc_sum`, `ensemble_mean`, `mc_ensemble`. It times out in 14.9% of held-out flights on that mean, `single` in 0.1%.
+- **`mc_norm_gamma` s0 finished 2026-12-26 ~06:45:** 5,000 updates, 21 evaluations, no NaN or traceback. 0 of 160
+  held-out arrivals at 5,000, 100% crashes; did not learn the task.
+- **`mc_mgda` speed fix, 2026-12-26:** it ran at 86 s per update (about 5 days). TorchJD's MGDA solver reads
+  back from the GPU at every iteration, 0.4 to 0.9 s a call with other runs on the card. `src/learn/aggregators.py`
+  now gives it the 3x3 gramian on the CPU: 8 s per update, the same direction (difference 0.0 on test gradients),
+  138 lab tests pass. The first start (10 updates) was removed and the run restarted from 0.
+- **`mc_gamma` s0 finished 2026-12-26 ~05:55:** 5,000 updates, 21 evaluations, no NaN or traceback. Held-out
+  36.9% at 5,000, 68.8% on sparse maps; mean from 4,000 on 38.2% (below `single`, 43.6%). It learned the task
+  by the rule (30% of all, 60% sparse), so `mc_cagrad` took its slot.
+- **`mc_cagrad` crash, fixed 2026-12-26:** it died twice in update 1 while recording the CUDA graphs ("legacy
+  stream depend on a capturing blocking stream"). The step's log values still held their autograd graph from
+  the eager steps; `_backward` in `src/learn/ppo.py` now detaches them, which changes no number. Which object
+  held the log, and why only with CAGrad, is unknown. 138 lab tests pass. Only `ppo.py` was copied to the lab:
+  the laptop's `config.py` and `train.py` are newer than the lab's (another session) and were left alone.
+- **`mc_lagrange` s0 finished 2026-12-26 ~04:56:** 5,000 updates, 21 evaluations, no NaN or traceback. It hovers:
+  0 of 160 held-out arrivals at 5,000 (159 timeouts, 1 moving-obstacle hit), 4 arrivals over all evaluations,
+  11 training arrivals in the whole run. It did not learn the task, so `ensemble_min` took its slot.
 - **Group 3, seed 0, finished 2026-12-25 (19:38 to 20:47):** `mc_norm`, `mc_loss_sum`, `mc_pcgrad` reached 5,000 and
   never learned: 0 held-out arrivals in all 21 evaluations, about 100% crashes throughout. See below.
 - **Next runs start only while a Claude session is open.** The session ended on 2026-12-24 before 10:00, so the lab
@@ -24,8 +55,9 @@
   - **Not changed.** The reward is the user's decision, and a new one means repeating every run.
   - **To weigh:** a penalty for timing out, or a higher time cost. Running costs must stay below the crash cost,
     or crashing early pays (`docs/REWARD_DESIGN.md`, "Incentive checks"), so the crash cost may have to rise too.
-  - **Proposal from another session (2026-12-25 16:10, not decided):** `docs/AGILE_FLIGHT_PLAN.md`. Timeout -8 and
-    terminal, crash -10, remaining time in the observation; check channel normalization first. Nothing is implemented.
+  - **Pilot design:** `docs/AGILE_FLIGHT_PLAN.md` records the implemented opt-in costs, measured
+    flight diagnostics and the planned advantage-scaling comparison. The running benchmark uses
+    the legacy payout and timeout behavior.
 - **Methods with per-channel normalization learn to crash quickly** (2026-12-25, seed 0, seen from update 400 to 5,000):
   `mc_norm`, `mc_loss_sum` and `mc_pcgrad` crash in 100% of the training flights, after about 1.3 s, and flights get
   shorter. Likely cause: each channel's advantage is scaled to the same spread, and crashing early saves cost in
@@ -77,5 +109,24 @@
 | `single_wide` s0 | default | finished 2026-12-24 14:27; held-out 0% arrived, 90.6% timed out (best 1.2% at 2,750) |
 | `mc_wide` s0 | default | finished 2026-12-24 16:45; held-out 46.2% arrived, 62.5% on sparse maps (best 53.1% at 4,000) |
 | `mc_loss_sum`, `mc_pcgrad`, `mc_norm` s0 | default | done 2026-12-25; 0% held-out arrivals, about 100% crashes |
-| `mc_gamma`, `mc_norm_gamma`, `mc_lagrange` s0 | default | running since 2026-12-25 22:49 |
+| `mc_lagrange` s0 | default | finished 2026-12-26 04:56; held-out 0% arrived, 99% timed out |
+| `mc_gamma` s0 | default | finished 2026-12-26 05:55; held-out 36.9% arrived, 68.8% on sparse maps (best 44.4% at 4,500) |
+| `mc_norm_gamma` s0 | default | finished 2026-12-26 06:45; held-out 0% arrived, 100% crashed |
+| `ensemble_min` s0 | default | finished 2026-12-26 10:36; held-out 48.8% arrived, 75.0% on sparse maps (best 53.8% at 4,750) |
+| `mc_cagrad` s0 | default | running since 2026-12-26 06:00 |
+| `mc_mgda` s0 | default | running since 2026-12-26 07:07 |
+| `mc_upgrad` s0 | default | running since 2026-12-26 10:37 |
 
+## IEEE TAI manuscript snapshot
+
+- **Artifacts:** the revised seven-page PDF, editable LaTeX archive, and 34,400-flight development
+  supplement are in `docs/paper/`. Generate paper tables and figures with `src.draw.paper`.
+- **Evidence:** the 23:14 EST snapshot on 2026-12-25 includes 215 development evaluations,
+  ten complete seed-0 runs, and three in-progress runs. The 250-update evaluations for
+  `mc_gamma` and `mc_lagrange` are included. The lab had 65 GB free at the last sync.
+- **Revision:** adapted PaperOrchestra's evidence review, section refinement, and side-by-side
+  comparison using the signed-in Codex CLI. Added actor-objective diagram, matched-room sensitivity,
+  unconditional flight durations, and observed timeout progress. The paper remains a single-seed
+  development study and the test rooms remain reserved.
+- **Verification:** rechecked the data and clipping identity, visually inspected all seven
+  IEEEtran pages, and compiled the extracted source archive independently.

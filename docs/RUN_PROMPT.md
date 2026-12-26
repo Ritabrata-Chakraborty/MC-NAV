@@ -1,7 +1,7 @@
 # Prompt for running the benchmark unattended
 
 Paste the block below into a new Claude Code session opened in this project. The laptop has to stay
-awake with the lab PC reachable. Runs already started continue without it.
+awake with the lab tunnel up (`connect-lab --tunnel-only`). Runs already started continue without it.
 
 ```text
 Run the MC-NAV benchmark on the lab PC without me. I am not available, so decide by the rules below
@@ -14,7 +14,10 @@ and do not wait for answers. Read CLAUDE.md, HANDOFF.md and docs/RUN_PROMPT.md f
 3. After every 500 updates of each run, give me an update: the time to completion (hours left and
    the clock time it should finish), arrivals, crashes and timeouts in training and on the held-out
    maps, the trend since the last update, GPU, CPU, RAM and disk use, and anything odd in the GIFs,
-   plots or logs. Also add it to results/UPDATES.md. Wait with a background command, not by polling.
+   plots or logs. When flight diagnostics are available, add RMS and peak jerk on arrivals,
+   near-surface exposure, low-speed time in open space, early collisions and powered inversions
+   on downhill arrivals. Check timeouts for progress toward the assigned goal. Also add the
+   update to results/UPDATES.md. Wait with a background command, not by polling.
 4. When a run ends, follow "Decisions" in docs/RUN_PROMPT.md, write the reason to HANDOFF.md, and
    start the next runs.
 5. If a run crashes, read its log, fix the cause, run the tests and resume. If the lab is

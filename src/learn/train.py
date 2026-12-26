@@ -29,6 +29,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--stop", type=int, help="end after this update without shortening the "
                         "curriculum; the same command without it continues")
     parser.add_argument("--lr", type=float, default=Config.PPOConfig.learning_rate)
+    parser.add_argument("--reward-preset", choices=Config.TASK_PRESETS, default="legacy")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--device", default="cuda:0")
     return parser.parse_args()
@@ -44,8 +45,11 @@ def train(args: argparse.Namespace) -> None:
     from src.env.nav_env import EPISODE_KEYS, HIT, NavEnv
     from src.learn.ppo import PPO, collect
 
-    out = args.out or ROOT / "results" / f"{args.method}_s{args.seed}"
-    task, method = Config.TaskConfig(), Config.METHODS[args.method]
+    results = ROOT / "results"
+    if args.reward_preset != "legacy":
+        results /= args.reward_preset
+    out = args.out or results / f"{args.method}_s{args.seed}"
+    task, method = Config.TASK_PRESETS[args.reward_preset], Config.METHODS[args.method]
     ppo = replace(Config.PPOConfig(), updates=args.updates, learning_rate=args.lr)
     settings = {"method": args.method, "seed": args.seed, "task_config": asdict(task),
                 "method_config": asdict(method), "ppo": asdict(ppo),
@@ -55,7 +59,8 @@ def train(args: argparse.Namespace) -> None:
     out.mkdir(parents=True, exist_ok=True)
     if (out / "run.json").exists():
         old = json.loads((out / "run.json").read_text())
-        if any(old[key] != value for key, value in settings.items()):
+        old["task_config"] = asdict(Config.TaskConfig(**old["task_config"]))
+        if any(old.get(key) != value for key, value in settings.items()):
             raise ValueError(f"{out} holds a run with other settings; choose another --out")
     versions = {"torch": torch.__version__, "python": sys.version.split()[0]}
     (out / "run.json").write_text(json.dumps(settings | {"versions": versions}, indent=2))
@@ -94,7 +99,8 @@ def train(args: argparse.Namespace) -> None:
         set_level_odds(0)
         env.reset(env.ids)
         # Spread episode ages so time limits do not all fall in the same rollout.
-        env.steps[:] = torch.randint(0, task.max_steps, (ppo.num_envs,), device=args.device)
+        if not task.deadline_terminal:
+            env.steps[:] = torch.randint(0, task.max_steps, (ppo.num_envs,), device=args.device)
         obs = env.observe(env.ids)
         save(0, out / f"iter_{0:05d}.pt")
 
@@ -155,7 +161,8 @@ def summarize(rows: list[list[float]], keys: tuple[str, ...], levels: list[int])
                                    for k in range(len(Config.MAPS))]
     out["collision"] = (sum(o >= HIT for o in outcome) / len(rows)) if rows else None
     for i, key in enumerate(keys[2:], 2):
-        out[f"episode_{key}"] = sum(row[i] for row in rows) / len(rows) if rows else None
+        values = [row[i] for row in rows if math.isfinite(row[i])]
+        out[f"episode_{key}"] = sum(values) / len(values) if values else None
     return out
 
 

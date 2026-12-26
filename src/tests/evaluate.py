@@ -126,7 +126,7 @@ def fly(path: Path, settings: dict, world: "CubeWorld", drones: "IsaacDrones", r
     count = len(map_id)
     result = torch.zeros(count, dtype=torch.long, device=device)
     steps = torch.zeros_like(result)
-    measured = {key: torch.zeros(count, device=device) for key in FLIGHT_KEYS}
+    measured = torch.zeros(count, len(FLIGHT_KEYS), device=device)
 
     def snapshot() -> torch.Tensor:
         """Position, attitude and mean throttle [shown, 8] now."""
@@ -141,15 +141,15 @@ def fly(path: Path, settings: dict, world: "CubeWorld", drones: "IsaacDrones", r
         recorded.append(snapshot())
         result = torch.where(is_flying, outcome, result)
         steps += is_flying
-        for key, value in measured.items():
-            measured[key] = torch.where(is_flying, getattr(env, key), value)
+        metrics = torch.stack([getattr(env, key) for key in FLIGHT_KEYS], dim=1)
+        measured = torch.where(is_flying[:, None], metrics, measured)
         if (result != TIMEOUT).all():
             break
 
     straight_m = (goal - start).norm(dim=1)
     climb_m = goal[:, 2] - start[:, 2]
     values = zip(map_id.tolist(), result.tolist(), steps.tolist(), straight_m.tolist(),
-                 climb_m.tolist(), torch.stack(list(measured.values()), 1).tolist())
+                 climb_m.tolist(), measured.tolist())
     flights = [{"level": levels[m], "map": world.maps[m].name, "outcome": OUTCOMES[r],
                 "time_s": s * task.dt_s, "straight_m": d, "climb_m": h}
                | dict(zip(FLIGHT_KEYS, row)) for m, r, s, d, h, row in values]

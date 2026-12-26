@@ -1,6 +1,6 @@
 """Benchmark parameters: task, PPO, compared methods, obstacle maps and curriculum."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from src.maps.config import MapConfig
@@ -51,6 +51,19 @@ class TaskConfig:
     near_cost: float = 0.15  # per s when touching, falling to 0 at near_m
     slew_cost: float = 0.05  # per s while every command changes at least at the reference rate
     slew_s: float = 0.1  # reference: a command crosses its full range in this time
+    deadline_terminal: bool = False
+    timeout_cost: float = 0.0
+    near_power: float = 2.0
+    jerk_cost: float = 0.0  # per s, bounded
+    jerk_scale_mps3: float = 30.0  # half of the maximum jerk cost at this magnitude
+
+
+TASK_PRESETS = {
+    "legacy": TaskConfig(),
+    "agile": replace(TaskConfig(), deadline_terminal=True, goal_reward=55.0, hit_cost=15.0,
+                     timeout_cost=9.0, near_m=0.65, near_cost=0.60, near_power=3.0,
+                     jerk_cost=0.10),
+}
 
 
 # ── PPO (D-NAV values where D-NAV defines them) ──────────────────────────────

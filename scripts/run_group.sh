@@ -3,12 +3,15 @@
 # Everything keeps running after logout; the same command resumes stopped runs.
 # STOP ends early but keeps the full curriculum, which a smaller UPDATES would shorten.
 # Other settings (UPDATES, LR) need their own RESULTS folder, e.g. results/lr_2e-4.
-# Usage: [UPDATES=5000] [LR=5e-4] [STOP=500] [RESULTS=results] scripts/run_group.sh METHOD SEED...
+# Usage: [REWARD_PRESET=agile] [STOP=500] [RESULTS=results] scripts/run_group.sh METHOD SEED...
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MAX_SEEDS=3  # one RTX A5000 gains nothing from more
-RESULTS="${RESULTS:-results}"
+REWARD_PRESET="${REWARD_PRESET:-legacy}"
+default_results=results
+[[ "$REWARD_PRESET" == legacy ]] || default_results="results/$REWARD_PRESET"
+RESULTS="${RESULTS:-$default_results}"
 
 (( $# >= 2 && $# <= MAX_SEEDS + 1 )) || { echo "Usage: $0 METHOD SEED [up to $MAX_SEEDS]" >&2; exit 2; }
 method="$1"
@@ -35,7 +38,8 @@ runs=()
 for seed in "$@"; do
     runs+=("$RESULTS/${method}_s$seed")
     start "${method}_s$seed" python -m src.learn.train --method "$method" --seed "$seed" \
-        --out "$RESULTS/${method}_s$seed" ${UPDATES:+--updates "$UPDATES"} ${STOP:+--stop "$STOP"} \
+        --out "$RESULTS/${method}_s$seed" --reward-preset "$REWARD_PRESET" \
+        ${UPDATES:+--updates "$UPDATES"} ${STOP:+--stop "$STOP"} \
         ${LR:+--lr "$LR"}
 done
 start "eval_$method" python -m src.tests.evaluate "${runs[@]}" --watch

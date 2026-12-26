@@ -10,7 +10,8 @@ Current state and next step: `HANDOFF.md`.
 
 - **All simulation, training and tests run on the lab PC, inside Docker only.** This
   laptop holds the synced copy of the code and the pulled results.
-- If the lab is unreachable, stop and ask the user to reconnect to the lab. Do not substitute local work.
+- If the lab is unreachable, stop and ask the user to run `connect-lab --tunnel-only`
+  (it needs their sudo). Do not substitute local work.
 - **Never change the lab PC itself:** no system packages, global environment, shell
   profile, variables, services or Docker settings. Run code only in containers; on the
   host use only file sync, status checks and `docker` commands. Driver files are mounted
@@ -30,6 +31,7 @@ Current state and next step: `HANDOFF.md`.
     scripts/run_group.sh single 0               # train seed 0 + evaluate + GIFs + plots, detached
     UPDATES=100 RESULTS=results/check scripts/run_group.sh dnav 0   # small check, own folder
     STOP=500 RESULTS=results/pilot scripts/run_group.sh single 0   # pilot on the full curriculum
+    REWARD_PRESET=agile STOP=500 scripts/run_group.sh mc_sum 0     # deadline and motion-cost pilot
     LR=2e-4 STOP=1000 RESULTS=results/lr_2e-4 scripts/run_group.sh single 0   # other settings
     docker stop mcnav-dnav_s0                   # stop one; run_group.sh again resumes it
     scripts/docker_run.sh python -m pytest -q -p no:cacheprovider src/tests
@@ -79,15 +81,20 @@ agent code goes in `temp/` (not in Git, but synced to the lab so it can run ther
   (one GIF of a random route, the same for every method at that update) and added to `results/plots/`.
 - Flight GIFs always play in real time at 10 fps, however long the flight (user's choice). A 20 s
   timeout is 200 frames. Throttle in the header is the mean rotor speed share (hover 54%).
-- Plots: `METHOD_{performance,losses,heldout}.png` with one line per seed and one loss panel per
-  critic; `compare_*.png` once there are several methods. The log has a row every 10 updates.
+- Plots: `METHOD_{performance,losses,heldout,motion,heldout_motion}.png` with one line per seed
+  and one loss panel per critic. Comparison plots aggregate seeds. Motion plots show jerk,
+  clearance, low-speed time, near-180° inversion, and powered descent when those fields are
+  available. The log has a row every 10 updates.
 
 ## Task (`TaskConfig`, body-rate control is the user's choice, 2026-12-23)
 
 - The policy commands collective thrust and three body rates at 50 Hz; `RateHummingbird` and PhysX
   run at 200 Hz. The middle of the action range hovers. No attitude or velocity controller helps.
 - Limits: 10 rad/s roll and pitch, 3 rad/s yaw, lidar 10 m, 20 s. Speed and tilt have none.
-- Reward: `docs/REWARD_DESIGN.md`. Arrival ends the episode.
+- Reward: `docs/REWARD_DESIGN.md`. Arrival ends the episode. `legacy` is the benchmark default.
+  The opt-in `agile` preset adds the terminal deadline and a bounded measured jerk cost.
+- A powered descent means rotating through 180° to point body +z down before applying thrust.
+  Count near-180° time from 170° and report powered time, clearance, and outcome together.
 - The body is a flat disc (0.27 m radius, 0.12 m thick), so tilt changes what it fits through.
   `clearance_m` is from its surface.
 - The maps must not change (user's choice). Every gap is at least 1 m wide, so none
@@ -125,6 +132,8 @@ agent code goes in `temp/` (not in Git, but synced to the lab so it can run ther
   first step. Synthetic checks did not show the first problem; compare recorded flights.
 - **Recorded learning step:** `_backward` and `_descend` are two CUDA graphs for every method; a
   gradient combiner runs between them, partly on the CPU. Minibatches must all have the same size.
+- **Recording needs a free graph:** anything from an eager step that keeps its autograd graph alive can make
+  `_record` fail (`mc_cagrad`, 2026-12-26). `_backward` returns its log detached; keep it so.
 - **Speed:** (2026-12-24, one run, sparse maps, no evaluator) `single` takes 1.3 s per update and
   `mc_pcgrad` 2.4 s. Half of `single` is learning: 128 small steps per update.
 - **Pilots:** `--updates` stretches the curriculum, so a short run meets dense maps early. Use `--stop`.

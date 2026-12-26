@@ -437,7 +437,7 @@ a benchmark result is unverified. [Docker runner](../scripts/docker_run.sh) ·
 [Trainer](../src/learn/train.py) · [Dependencies](../requirements.txt)
 
 **Lab workflow.** Run simulation, tests and training in containers on the lab PC under
-`~/mc-nav` using the existing Isaac Sim 6.0 image and GPU passthrough.
+`~/rcpenn28-work/mc-nav` using the existing Isaac Sim 6.0 image and GPU passthrough.
 Check and report available disk first. The runner requires at least 25 GB free. Respect
 the shared machine's concurrency limits and leave raw frames on the lab PC. The next
 implementation milestone is wiring the existing mixed rooms into the common D-NAV

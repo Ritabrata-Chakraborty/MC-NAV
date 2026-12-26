@@ -136,9 +136,9 @@ NO, YES, STILL = torch.tensor([False]), torch.tensor([True]), torch.zeros(1, 4)
 
 
 def reward(old_m: float, new_m: float, is_goal=NO, is_hit=NO, clearance_m: float = 5.0,
-           change=STILL) -> torch.Tensor:
-    return acro.channel_rewards(TASK, torch.tensor([old_m]), torch.tensor([new_m]), is_goal,
-                                is_hit, torch.tensor([clearance_m]), change)[0]
+           change=STILL, *, task=TASK, **terms) -> torch.Tensor:
+    return acro.channel_rewards(task, torch.tensor([old_m]), torch.tensor([new_m]), is_goal,
+                                is_hit, torch.tensor([clearance_m]), change, **terms)[0]
 
 
 def test_reward_terms():
@@ -180,6 +180,54 @@ def test_a_crash_costs_more_than_every_running_cost_it_ends():
     assert worst / (1 - Config.PPOConfig.gamma) < TASK.hit_cost
     room_m = sum(x**2 for x in Config.MapConfig.size_m) ** 0.5
     assert room_m < TASK.far_m  # so the potential always points to the goal
+
+
+def test_agile_reward_bounds_and_monotonic_costs():
+    task = Config.TASK_PRESETS["agile"]
+    gamma = Config.PPOConfig.gamma
+    n = torch.arange(1, task.max_steps + 1, dtype=torch.double)
+    worst_tick = task.dt_s * (task.time_cost + task.near_cost + task.slew_cost + task.jerk_cost)
+    tail = worst_tick * (1 - gamma**n) / (1 - gamma)
+    assert (tail + task.timeout_cost * gamma**(n - 1)).max() < task.hit_cost
+    assert (task.goal_reward * gamma**(n - 1) - tail).min() > 0
+
+    clearance = [reward(20., 20., clearance_m=c, task=task)[1].item()
+                 for c in (0., 0.1, 0.4, task.near_m, 2.)]
+    assert clearance[0] < clearance[1] < clearance[2] < clearance[3] == clearance[4] == 0
+    jerk = [reward(20., 20., task=task, jerk_mps3=torch.tensor([j]))[2].item()
+            for j in (0., task.jerk_scale_mps3, 1e6)]
+    assert 0 == jerk[0] > jerk[1] > jerk[2] >= -task.jerk_cost * task.dt_s - 1e-8
+
+    def flight(distances, **end):
+        ticks = zip(distances[:-1], distances[1:])
+        return sum(gamma**i * reward(a, b, task=task, **(end if i == len(distances) - 2 else {}))
+                   .sum().item() for i, (a, b) in enumerate(ticks))
+
+    hover = [20.] * (task.max_steps + 1)
+    loop = [20., 18., 16., 18.] * (task.max_steps // 4) + [20.]
+    timeout = flight(hover, is_timeout=YES)
+    assert flight(loop, is_timeout=YES) == pytest.approx(timeout, abs=1e-4)
+    assert flight([20., 20.], is_hit=YES) < timeout < flight([20., 0.4], is_goal=YES)
+
+
+def test_powered_inversion_and_jerk_are_measured(maps):
+    env = make_empty_env(maps)
+    begin_at(env, [0., 0., 15.], [0., 0., 3.])
+    pos, quat, vel, spin = env.drones.state
+    env.drones.state = (pos, torch.tensor([[0., 1., 0., 0.]]), vel, spin)
+    command = torch.tensor([[1., 0.5, 0.5, 0.5]])
+    env.advance(command)
+    assert env.jerk_rms_mps3.item() == 0
+    for _ in range(4):
+        env.advance(command)
+    assert env.max_tilt_deg.item() == pytest.approx(180)
+    assert env.inverted_s.item() == pytest.approx(5 * TASK.dt_s)
+    assert env.powered_dive_s.item() == pytest.approx(5 * TASK.dt_s)
+    assert 0 < env.jerk_rms_mps3.item() <= env.jerk_peak_mps3.item()
+    assert env.peak_descent_mps.item() > GRAVITY * 5 * TASK.dt_s
+    begin_at(env, [0., 0., 15.], [9., 0., 15.])
+    env.advance(HOVER)
+    assert env.jerk_rms_mps3.item() == env.inverted_s.item() == env.powered_dive_s.item() == 0
 
 
 # ── Episodes ─────────────────────────────────────────────────────────────────
