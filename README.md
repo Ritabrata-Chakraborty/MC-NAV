@@ -1,5 +1,9 @@
 # MC-NAV
 
+On `agile`, follow the [Agile Flight Plan](docs/AGILE_FLIGHT_PLAN.md) and the
+[pilot runbook](docs/RUN_PROMPT.md). Start with `STOP=1000 scripts/run_group.sh mc_sum 0`
+on the lab. The legacy benchmark and other training arms are on `main`.
+
 > This repository previously held the code of *Multi-Critic Off-Policy Reinforcement Learning for Quadrotor Velocity
 > Control in Unknown Indoor Environments* (IEEE TAI 2026). That code is at the [`tai2026` tag](https://github.com/Ritabrata-Chakraborty/MC-NAV/tree/tai2026).
 
@@ -54,7 +58,7 @@ The methods at 0% fail in different ways. `single_wide` hovers until the time ru
 `mc_pcgrad` crash within about 1.5 s. All three normalize each channel's advantage separately, which is the suspected
 cause and has not been confirmed. The remaining methods have not finished training.
 
-## Running it
+## Running the Agile Pilot
 
 The lab scripts read the training machine from `LAB_HOST` (`user@host`) and `LAB_DIR`.
 
@@ -62,14 +66,14 @@ Training needs an NVIDIA GPU and a Docker image with Isaac Sim 6.0 (Python 3.12)
 [scripts/docker_run.sh](scripts/docker_run.sh) expects a local one named `jackal-sim:jazzy-isaac6`.
 
 ```bash
-scripts/run_group.sh single 0                                      # train seed 0, evaluate and draw, detached
-scripts/docker_run.sh python -m src.learn.train --method mc_sum --seed 0
-scripts/docker_run.sh python -m src.tests.evaluate results/mc_sum_s0 --split dev
-scripts/docker_run.sh python -m src.draw.plot                      # plots in results/plots/
+STOP=1000 scripts/run_group.sh mc_sum 0                            # first screening stage
+scripts/docker_run.sh python -m src.learn.train --seed 0
+scripts/docker_run.sh python -m src.tests.evaluate results/agile/mc_sum_s0 --split dev
+scripts/docker_run.sh python -m src.draw.plot --results results/agile --out results/agile/plots
 scripts/docker_run.sh python -m pytest -q -p no:cacheprovider src/tests
 ```
 
-Running `run_group.sh` again resumes a stopped run.
+Running `run_group.sh mc_sum 0` after screening resumes the same run to 5,000 updates.
 
 ## Layout
 

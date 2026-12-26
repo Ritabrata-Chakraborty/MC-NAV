@@ -56,6 +56,7 @@ class NavEnv:
         for key in FLIGHT_KEYS:
             setattr(self, key, zeros())
         self.motion_steps, self.jerk_sq_sum = zeros(dtype=torch.long), zeros()
+        self.step_jerk, self.step_clearance = zeros(), zeros()
         self.balls = acro.body_balls(task, self.device)
         self.returns = zeros(len(Config.CHANNELS))
         self.episodes: list[Tensor] = []  # finished ones, rows of EPISODE_KEYS
@@ -119,6 +120,7 @@ class NavEnv:
         boxes = self.world.boxes()
         obs = self.observe(self.ids, boxes)
         nearest, surface = torch.minimum(self._clearance(boxes, pos, quat), halfway).min(1)
+        self.step_jerk, self.step_clearance = jerk, nearest
         goal_m, old_goal_m = (self.goal - pos).norm(dim=1), (self.goal - old_pos).norm(dim=1)
         outcome = torch.where(goal_m < self.task.goal_radius_m, GOAL, TIMEOUT)
         outcome = torch.where(nearest < 0, HIT + surface, outcome)
