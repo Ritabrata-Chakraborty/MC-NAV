@@ -22,14 +22,14 @@ LOG_EVERY, SAVE_EVERY, KEEP_EVERY = 10, 250, 250  # updates
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--method", choices=Config.METHODS, default="dnav")
+    parser.add_argument("--method", choices=("mc_sum",), default="mc_sum")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--updates", type=int, default=Config.PPOConfig.updates,
                         help="the curriculum stretches to fit")
     parser.add_argument("--stop", type=int, help="end after this update without shortening the "
                         "curriculum; the same command without it continues")
     parser.add_argument("--lr", type=float, default=Config.PPOConfig.learning_rate)
-    parser.add_argument("--reward-preset", choices=Config.TASK_PRESETS, default="legacy")
+    parser.add_argument("--reward-preset", choices=("agile",), default="agile")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--device", default="cuda:0")
     return parser.parse_args()

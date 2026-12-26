@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Push code to the lab PC or pull results back. Usage: scripts/lab_sync.sh push|pull|light|watch
+# Sync lab files. Usage: scripts/lab_sync.sh push|pull|agile|light|watch
 # light copies GIFs, plots, logs and evaluations but no checkpoints; watch does so every minute.
 set -euo pipefail
 
@@ -25,12 +25,17 @@ case "${1:-}" in
         # Maps are made on the lab, so they only travel this way.
         ssh "$HOST" "mkdir -p '$REMOTE/maps'"
         rsync -az --info=stats1 "$HOST:$REMOTE/maps/" "$ROOT/maps/" ;;
+    agile)
+        mkdir -p "$ROOT/results/agile"
+        rsync -az --info=stats1 --exclude frames --exclude tmp.pt --exclude '*.tmp' \
+            -e 'ssh -o ConnectTimeout=10 -o BatchMode=yes' \
+            "$HOST:$REMOTE/results/agile/" "$ROOT/results/agile/" ;;
     light) light ;;
     watch)
         while true; do
             light && echo "$(date +%T) synced" || echo "$(date +%T) lab unreachable, retrying"
             sleep 60
         done ;;
-    *) echo "Usage: $0 push|pull|light|watch" >&2; exit 2 ;;
+    *) echo "Usage: $0 push|pull|agile|light|watch" >&2; exit 2 ;;
 esac
 ssh "$HOST" "df -h --output=avail,pcent / | tail -1" | sed 's/^/[lab_sync] lab disk free, used: /'

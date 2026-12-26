@@ -1,68 +1,41 @@
-# Prompt for running the benchmark unattended
+# Running the Agile Flight Pilot
 
-Paste the block below into a new Claude Code session opened in this project. The laptop has to stay
-awake with the lab tunnel up (`connect-lab --tunnel-only`). Runs already started continue without it.
+Run the single seed-0 `mc_sum` pilot on the lab PC inside Docker. Before launching,
+pull archived results and check that the previous experiment is stopped. Use the
+same maps and 5,000-update curriculum as the legacy run, with the test split reserved.
 
-```text
-Run the MC-NAV benchmark on the lab PC without me. I am not available, so decide by the rules below
-and do not wait for answers. Read CLAUDE.md, HANDOFF.md and docs/RUN_PROMPT.md first.
+    STOP=1000 scripts/run_group.sh mc_sum 0
 
-1. Check with scripts/status.sh that no mcnav container is running and results/ holds no runs. Start
-   scripts/lab_sync.sh watch in the background on this laptop, so GIFs and plots arrive here.
-2. Start `single` seed 0 fresh, from update 0 to 5,000: scripts/run_group.sh single 0 on the lab.
-   If it stops early, the same command resumes it. Never start a run twice.
-3. After every 500 updates of each run, give me an update: the time to completion (hours left and
-   the clock time it should finish), arrivals, crashes and timeouts in training and on the held-out
-   maps, the trend since the last update, GPU, CPU, RAM and disk use, and anything odd in the GIFs,
-   plots or logs. When flight diagnostics are available, add RMS and peak jerk on arrivals,
-   near-surface exposure, low-speed time in open space, early collisions and powered inversions
-   on downhill arrivals. Check timeouts for progress toward the assigned goal. Also add the
-   update to results/UPDATES.md. Wait with a background command, not by polling.
-4. When a run ends, follow "Decisions" in docs/RUN_PROMPT.md, write the reason to HANDOFF.md, and
-   start the next runs.
-5. If a run crashes, read its log, fix the cause, run the tests and resume. If the lab is
-   unreachable, keep retrying; its runs go on by themselves.
-6. Keep the disk rule in docs/RUN_PROMPT.md. Do not open the test maps, change the maps or the
-   reward, touch other people's files or processes, or commit.
-```
+The trainer and evaluator write under `results/agile/`. Where the matching legacy
+checkpoint exists in `results/mc_sum_s0/`, the evaluator replays it on the same
+development routes. The active run contains the matched legacy data in
+`baseline/dev/` and figure pairs in `comparisons/` and `tracks/`. `STOP` caps both
+the trainer and evaluator for screening while retaining the original curriculum.
 
-## Decisions
+On the laptop, supply the workspace's `LAB_HOST` and `LAB_DIR` to the sync script.
+Use `scripts/lab_sync.sh agile` to copy plots, GIFs, logs, evaluation results and
+checkpoint models. The sync skips raw render frames and unfinished checkpoint files.
+Check training logs, development evaluations and disk when reporting progress.
+Report held-out success, collisions by surface, timeouts, progress on timeouts,
+RMS and upper-tail jerk, clearance and powered recoveries. Compare the same
+routes and checkpoints. Early training plots are screening evidence.
 
-The thresholds are Claude's proposal. All numbers are held-out (development) flights.
+## First Decision at Update 1,000
 
-**Has `single` learned the task?** Yes, if at update 5,000 it arrives in at least 60% of the flights
-on the three sparsest densities and 30% of all flights.
+Review the development checkpoints at 500, 750 and 1,000. Pause if the last two
+show no meaningful progress and a repeated collapse into early collisions or
+stagnant timeouts. Describe the specific failure and verify it against traces.
+If learning is viable, continue the same run and checkpoint history.
 
-- **Yes:** start the other methods with the same settings.
-- **No, but still improving** (arrivals up by 5 points or more over the last 1,000 updates): start again
-  with more updates, `UPDATES=10000 RESULTS=results/long`. The curriculum stretches with it, so the
-  5,000-update run cannot simply be continued.
-- **No, and flat:** change one setting at a time and pilot it to update 1,000 on the full curriculum.
-  Learning rate first: `LR=2e-4 STOP=1000 RESULTS=results/lr_2e-4`, then `1e-4`. Take the best to 5,000.
-- **Three settings failed:** stop, and write down what the flights do wrong and what to try next. The
-  reward is the user's decision.
+    scripts/run_group.sh mc_sum 0
 
-Whatever `single` ends up with applies to every method, or the comparison is not fair.
+Use the final five evaluations from 4,000 through 5,000 for the primary
+comparison. Choose at most one follow-up based on the bottleneck described in
+the [Agile Flight Plan](AGILE_FLIGHT_PLAN.md).
 
-## Method order
+## Disk and Recovery
 
-Up to three runs at a time, seed 0:
-
-1. `ensemble_mean`, `mc_sum`, `dnav`
-2. `mc_ensemble`, `single_wide`, `mc_wide`
-3. `mc_loss_sum`, `mc_pcgrad`, `mc_norm`
-4. `mc_gamma`, `mc_norm_gamma`, `mc_lagrange`
-5. `ensemble_min`, `mc_cagrad`, `mc_mgda`
-6. `mc_upgrad`, `mc_config`
-
-Then seeds 1 and 2 of the methods in groups 1 to 3 and of `single`.
-
-## Disk
-
-`docker_run.sh` refuses to start below 25 GB free on the lab. Below 35 GB:
-
-1. `scripts/lab_sync.sh pull`, then check that a second pull copies nothing.
-2. On the lab, delete from finished runs `last.pt` and every `iter_N.pt` except the newest. Then, if
-   needed, the finished runs themselves.
-3. Never delete other projects' files or images. If the laptop falls below 20 GB, keep only the
-   newest checkpoint of each finished run there too.
+The launcher refuses to run below 25 GB free. Keep the legacy checkpoints and
+agile artifacts in separate result directories. Before any cleanup within
+MC-NAV, verify the required results and models are backed up on the laptop.
+Other lab projects and system settings stay outside this runbook.

@@ -3,7 +3,8 @@
 Benchmark of critic structures and gradient-combination methods for UAV navigation
 among static and moving obstacles, with thrust and body-rate commands so that it can fly
 acrobatically. Velocity control was dropped on 2026-12-23. The question is which method works under which condition, not whether one method wins overall.
-Design: `docs/BENCHMARK_PLAN.md`. Unattended runs and decision rules: `docs/RUN_PROMPT.md`.
+Agile branch design: `docs/AGILE_FLIGHT_PLAN.md`. Run commands and decision rules: `docs/RUN_PROMPT.md`.
+The legacy benchmark and its other training arms are archived on `main`.
 Current state and next step: `HANDOFF.md`.
 
 ## Where things run
@@ -25,18 +26,15 @@ Current state and next step: `HANDOFF.md`.
 
     scripts/lab_sync.sh push                    # laptop -> lab (code only, deletes nothing)
     scripts/lab_sync.sh pull                    # lab results and maps -> laptop
-    scripts/lab_sync.sh watch                   # copy GIFs, plots and logs every minute (light: once)
+    scripts/lab_sync.sh agile                   # pull agile logs, plots, animations and checkpoints
     scripts/status.sh                           # progress, lab use and free disk
     # on the lab, from ~/mc-nav; "python" in the container is Isaac Sim's
-    scripts/run_group.sh single 0               # train seed 0 + evaluate + GIFs + plots, detached
-    UPDATES=100 RESULTS=results/check scripts/run_group.sh dnav 0   # small check, own folder
-    STOP=500 RESULTS=results/pilot scripts/run_group.sh single 0   # pilot on the full curriculum
-    REWARD_PRESET=agile STOP=500 scripts/run_group.sh mc_sum 0     # deadline and motion-cost pilot
-    LR=2e-4 STOP=1000 RESULTS=results/lr_2e-4 scripts/run_group.sh single 0   # other settings
-    docker stop mcnav-dnav_s0                   # stop one; run_group.sh again resumes it
+    STOP=1000 scripts/run_group.sh mc_sum 0     # screen the agile pilot, keeping the full curriculum
+    scripts/run_group.sh mc_sum 0               # continue the same pilot to 5,000 if viable
+    docker stop mcnav-agile-mc_sum_s0           # stop the agile trainer
     scripts/docker_run.sh python -m pytest -q -p no:cacheprovider src/tests
-    scripts/docker_run.sh python -m src.learn.train --method single --seed 0
-    scripts/docker_run.sh python -m src.tests.evaluate results/dnav_s0 --split dev
+    scripts/docker_run.sh python -m src.learn.train --seed 0
+    scripts/docker_run.sh python -m src.tests.evaluate results/agile/mc_sum_s0 --split dev
     scripts/docker_run.sh python -m src.draw.plot                    # results/plots/
     scripts/docker_run.sh python -m src.draw.chase_gif TRACK.npz OUT.gif
     scripts/docker_run.sh python -m src.tests.smoke_methods           # every method, toy world, CPU
@@ -91,8 +89,8 @@ agent code goes in `temp/` (not in Git, but synced to the lab so it can run ther
 - The policy commands collective thrust and three body rates at 50 Hz; `RateHummingbird` and PhysX
   run at 200 Hz. The middle of the action range hovers. No attitude or velocity controller helps.
 - Limits: 10 rad/s roll and pitch, 3 rad/s yaw, lidar 10 m, 20 s. Speed and tilt have none.
-- Reward: `docs/REWARD_DESIGN.md`. Arrival ends the episode. `legacy` is the benchmark default.
-  The opt-in `agile` preset adds the terminal deadline and a bounded measured jerk cost.
+- Reward: `docs/REWARD_DESIGN.md`. Training on `agile` uses a terminal deadline and a bounded
+  measured jerk cost. The evaluator reads legacy checkpoints for matched comparison.
 - A powered descent means rotating through 180° to point body +z down before applying thrust.
   Count near-180° time from 170° and report powered time, clearance, and outcome together.
 - The body is a flat disc (0.27 m radius, 0.12 m thick), so tilt changes what it fits through.
