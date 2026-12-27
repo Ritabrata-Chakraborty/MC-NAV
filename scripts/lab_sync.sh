@@ -7,10 +7,16 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOST="${LAB_HOST:?set LAB_HOST=user@host}"
 REMOTE="${LAB_DIR:-mc-nav}"
 
+agile() {
+    mkdir -p "$ROOT/results/agile"
+    rsync -az --info=stats1 --prune-empty-dirs --exclude frames --exclude tmp.pt --exclude '*.tmp' \
+        -e 'ssh -o ConnectTimeout=10 -o BatchMode=yes' "$@" \
+        "$HOST:$REMOTE/results/agile/" "$ROOT/results/agile/"
+}
+
 light() {
-    rsync -az --prune-empty-dirs --exclude isaac_preview --include "*/" --include "*.gif" \
-        --include "*.png" --include "*.json" --include "*.jsonl" --include "*.log" --exclude "*" \
-        -e "ssh -o ConnectTimeout=10 -o BatchMode=yes" "$HOST:$REMOTE/results/" "$ROOT/results/"
+    agile --include '*/' --include '*.gif' --include '*.png' --include '*.json' \
+        --include '*.jsonl' --include '*.log' --exclude '*'
 }
 
 case "${1:-}" in
@@ -20,16 +26,11 @@ case "${1:-}" in
             --exclude results --exclude /maps --exclude .cache --exclude .ruff_cache \
             --exclude __pycache__ "$ROOT/" "$HOST:$REMOTE/" ;;
     pull)
-        # Raw frames and recorded flights stay on the lab; the merged GIFs come back.
-        rsync -az --info=stats1 --exclude frames --exclude tmp.pt "$HOST:$REMOTE/results/" "$ROOT/results/"
+        agile
         # Maps are made on the lab, so they only travel this way.
         ssh "$HOST" "mkdir -p '$REMOTE/maps'"
         rsync -az --info=stats1 "$HOST:$REMOTE/maps/" "$ROOT/maps/" ;;
-    agile)
-        mkdir -p "$ROOT/results/agile"
-        rsync -az --info=stats1 --exclude frames --exclude tmp.pt --exclude '*.tmp' \
-            -e 'ssh -o ConnectTimeout=10 -o BatchMode=yes' \
-            "$HOST:$REMOTE/results/agile/" "$ROOT/results/agile/" ;;
+    agile) agile ;;
     light) light ;;
     watch)
         while true; do
