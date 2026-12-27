@@ -164,10 +164,10 @@ CLIMB_SHARE = 0.75  # part of training spent going up the densities, equally lon
 REVIEW_SHARE = 0.2  # resets sent back to sparser maps during the climb
 
 
-def level_odds(update: int, updates: int) -> list[float]:
-    """Chance of each density level at a reset, after update of all updates."""
+def level_odds(progress: int, total: int, *, climb_share: float = CLIMB_SHARE) -> list[float]:
+    """Density odds for an update- or episode-based curriculum."""
     count = len(MAPS)
-    level = int(update * count / (CLIMB_SHARE * updates))  # this order rounds correctly
+    level = int(progress * count / (climb_share * total))  # this order rounds correctly
     if level >= count:
         return [1 / count] * count
     if level == 0:

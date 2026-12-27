@@ -30,8 +30,12 @@ def parse_args() -> argparse.Namespace:
                         "curriculum; the same command without it continues")
     parser.add_argument("--episodes", type=int, help="stop at the first complete PPO rollout "
                         "that reaches this many finished training episodes")
-    parser.add_argument("--mixed-densities", action="store_true",
-                        help="sample all training densities equally from the first reset")
+    density = parser.add_mutually_exclusive_group()
+    density.add_argument("--mixed-densities", action="store_true",
+                         help="sample all training densities equally from the first reset")
+    density.add_argument("--density-ramp-episodes", type=int,
+                         help="climb from sparse to dense for this many completed episodes, "
+                              "then sample all densities equally")
     parser.add_argument("--lr", type=float, default=Config.PPOConfig.learning_rate)
     parser.add_argument("--reward-preset", choices=("agile",), default="agile")
     parser.add_argument("--short-route-share", type=float, default=0,
@@ -44,6 +48,9 @@ def parse_args() -> argparse.Namespace:
         parser.error("--short-route-share must be between 0 and 1")
     if args.episodes is not None and args.episodes < 1:
         parser.error("--episodes must be positive")
+    if args.density_ramp_episodes is not None and (
+            args.episodes is None or not 0 < args.density_ramp_episodes < args.episodes):
+        parser.error("--density-ramp-episodes requires a larger --episodes budget")
     return args
 
 
@@ -65,6 +72,8 @@ def train(args: argparse.Namespace) -> None:
         results /= "short_routes"
     if args.hindsight:
         results /= "hindsight"
+    if args.density_ramp_episodes is not None:
+        results /= f"ramp_{args.density_ramp_episodes}_of_{args.episodes}"
     out = args.out or results / f"{args.method}_s{args.seed}"
     task, method = Config.TASK_PRESETS[args.reward_preset], Config.METHODS[args.method]
     ppo = replace(Config.PPOConfig(), updates=args.updates, learning_rate=args.lr)
@@ -79,6 +88,9 @@ def train(args: argparse.Namespace) -> None:
         settings["episode_budget"] = args.episodes
     if args.mixed_densities:
         settings["mixed_densities"] = True
+    ramp_episodes = args.density_ramp_episodes
+    if ramp_episodes is not None:
+        settings["density_ramp_episodes"] = ramp_episodes
     # Through JSON, so tuples compare equal to the lists read back from an older run.
     settings = json.loads(json.dumps(settings))
     out.mkdir(parents=True, exist_ok=True)
@@ -89,6 +101,7 @@ def train(args: argparse.Namespace) -> None:
                 old.get("short_route_share", 0) != args.short_route_share
                 or old.get("hindsight", False) != args.hindsight
                 or old.get("episode_budget") != args.episodes
+                or old.get("density_ramp_episodes") != ramp_episodes
                 or old.get("mixed_densities", False) != args.mixed_densities):
             raise ValueError(f"{out} holds a run with other settings; choose another --out")
     versions = {"torch": torch.__version__, "python": sys.version.split()[0]}
@@ -104,12 +117,15 @@ def train(args: argparse.Namespace) -> None:
 
     maps_per_level = torch.bincount(level_of)[level_of]
 
-    def set_level_odds(update: int) -> None:
+    def set_level_odds(update: int) -> list[float]:
         if args.mixed_densities:
-            env.map_odds = maps_per_level.float().reciprocal()
+            odds = [1.0] * len(Config.MAPS)
+        elif ramp_episodes is not None:
+            odds = Config.level_odds(completed_episodes, ramp_episodes, climb_share=1.0)
         else:
-            odds = torch.tensor(Config.level_odds(update, ppo.updates), device=args.device)
-            env.map_odds = odds[level_of] / maps_per_level
+            odds = Config.level_odds(update, ppo.updates)
+        env.map_odds = torch.tensor(odds, device=args.device)[level_of] / maps_per_level
+        return odds
 
     def save(update: int, path: Path) -> None:
         """Replace path in one step, so a crash never leaves a broken checkpoint."""
@@ -156,12 +172,15 @@ def train(args: argparse.Namespace) -> None:
     rewards, stats, clock, fly_s = [], [], time.time(), 0.0
     end = min(args.stop or ppo.updates, ppo.updates)
     for update in range(begin + 1, end + 1):
-        set_level_odds(update - 1)
+        reset_level_odds = set_level_odds(update - 1)
         started, num_before = time.time(), len(env.episodes)
         rollout, obs = collect(env, learner, obs, hindsight=args.hindsight)
         fly_s += time.time() - started
         recent = env.episodes[num_before:]
+        previous_episodes = completed_episodes
         completed_episodes += sum(batch.shape[0] for batch in recent)
+        reached_mix = (ramp_episodes is not None
+                       and previous_episodes < ramp_episodes <= completed_episodes)
         reached_budget = args.episodes is not None and completed_episodes >= args.episodes
         final = update == end or reached_budget
         collision_rate = (torch.cat(recent)[:, 0] >= HIT).float().mean().item() if recent else None
@@ -171,7 +190,7 @@ def train(args: argparse.Namespace) -> None:
         if not all(map(math.isfinite, stats[-1].values())):
             raise FloatingPointError(f"update {update}: {stats[-1]}")
         rewards.append(rollout["reward"].mean((0, 1)))
-        if update % LOG_EVERY == 0 or final:
+        if update % LOG_EVERY == 0 or final or reached_mix:
             ended = torch.cat(env.episodes).tolist() if env.episodes else []
             row = summarize(ended, EPISODE_KEYS, levels)
             row |= {key: sum(s[key] for s in stats) / len(stats) for key in stats[0]}
@@ -191,20 +210,25 @@ def train(args: argparse.Namespace) -> None:
                     "gpu_gb": torch.cuda.max_memory_allocated(args.device) / 1e9}
             if args.episodes is not None:
                 row["completed_episodes"] = completed_episodes
+            if ramp_episodes is not None:
+                row["reset_level_odds"] = reset_level_odds
+                row["reached_mixed_phase"] = reached_mix
             log.write(json.dumps(row) + "\n")
             log.flush()
-            if update % SAVE_EVERY == 0 or update <= begin + 2 * LOG_EVERY or final:
+            if update % SAVE_EVERY == 0 or update <= begin + 2 * LOG_EVERY or final or reached_mix:
                 shown = ("update", "episodes", "success", "collision", "timeout", "kl",
                          "s_per_update")
                 print("TRAIN", {k: round(row[k], 3) for k in shown if row[k] is not None},
                       flush=True)
+            if reached_mix:
+                print(f"MIXED DENSITIES after {completed_episodes} episodes", flush=True)
             env.episodes, rewards, stats, clock, fly_s = [], [], [], time.time(), 0.0
         # last.pt comes second, so a run stopped in between only redoes updates. A kept file stays,
         # since it may have been evaluated already.
         kept = out / f"iter_{update:05d}.pt"
-        if (update % KEEP_EVERY == 0 or final) and not kept.exists():
+        if (update % KEEP_EVERY == 0 or final or reached_mix) and not kept.exists():
             save(update, kept)
-        if update % SAVE_EVERY == 0 or final:
+        if update % SAVE_EVERY == 0 or final or reached_mix:
             save(update, out / "last.pt")
         if reached_budget:
             publish_completion(update)
