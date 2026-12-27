@@ -20,7 +20,7 @@ MOTION_KEYS = ("jerk_rms_mps3", "jerk_peak_mps3", "near_surface_s", "open_low_sp
                "inverted_s", "powered_dive_s", "peak_descent_mps")
 FLIGHT_KEYS = ("clearance_m", "closest_goal_m", "path_m", "top_speed_mps", "max_tilt_deg",
                "max_spin_rps", *MOTION_KEYS)
-EPISODE_KEYS = ("outcome", "map", "steps", *FLIGHT_KEYS, *Config.CHANNELS)
+EPISODE_KEYS = ("outcome", "map", "steps", *FLIGHT_KEYS, *Config.CHANNELS, "short_route")
 INVERTED_UP = math.cos(math.radians(170))
 
 
@@ -40,8 +40,11 @@ class NavEnv:
     """Drones cannot see or touch each other, so each one is a single-UAV trial."""
 
     def __init__(self, world: CubeWorld, drones: Drones, task: Config.TaskConfig,
-                 seed: int) -> None:
+                 seed: int, short_route_share: float = 0) -> None:
         self.world, self.drones, self.task = world, drones, task
+        self.short_route_share = short_route_share
+        if short_route_share:
+            world.enable_short_routes(task)
         drones.configure(task)
         self.device, n = world.device, len(world.map_id)
         self.rng = torch.Generator(self.device).manual_seed(seed)
@@ -56,6 +59,8 @@ class NavEnv:
         for key in FLIGHT_KEYS:
             setattr(self, key, zeros())
         self.motion_steps, self.jerk_sq_sum = zeros(dtype=torch.long), zeros()
+        self.short_route = zeros(dtype=torch.bool)
+        self.short_route_steps = torch.zeros((), dtype=torch.long, device=self.device)
         self.step_jerk, self.step_clearance = zeros(), zeros()
         self.balls = acro.body_balls(task, self.device)
         self.returns = zeros(len(Config.CHANNELS))
@@ -73,14 +78,22 @@ class NavEnv:
                       self.jerk_sq_sum, *(getattr(self, key) for key in FLIGHT_KEYS)):
             value[ids] = 0
         self.last_action[ids] = 0.5  # hovering
+        self.short_route[ids] = False
         self.clearance_m[ids] = self.closest_goal_m[ids] = torch.inf
 
     def reset(self, ids: Tensor) -> None:
         """Start random episodes on maps drawn with map_odds."""
         map_id = torch.multinomial(self.map_odds, len(ids), replacement=True, generator=self.rng)
-        start, goal = self.world.sample_routes(map_id, self.rng)
+        is_short = None
+        if self.short_route_share:
+            start, goal, is_short = self.world.sample_short_routes(map_id, self.rng,
+                                                                  self.short_route_share)
+        else:
+            start, goal = self.world.sample_routes(map_id, self.rng)
         phase = torch.rand(len(ids), generator=self.rng, device=self.device)
         self.begin(ids, map_id, start, goal, Config.MapConfig.loop_s * phase)
+        if is_short is not None:
+            self.short_route[ids] = is_short
 
     def observe(self, ids: Tensor, boxes: Boxes | None = None) -> Obs:
         """Policy inputs for drones ids. boxes are the blocks around them, if known already."""
@@ -143,6 +156,8 @@ class NavEnv:
         """advance(), then record and restart the episodes that ended."""
         obs, reward, outcome = self.advance(action)
         self.map_steps.index_add_(0, self.world.map_id, torch.ones_like(self.path_m))
+        if self.short_route_share:
+            self.short_route_steps.add_(self.short_route.sum())
         terminated = outcome != TIMEOUT
         expired = self.steps >= self.task.max_steps
         done_ids = (terminated | expired).nonzero().squeeze(1)
@@ -152,7 +167,8 @@ class NavEnv:
             return Step(obs, reward, terminated, done_ids, None)
 
         rows = torch.stack([outcome, self.world.map_id, self.steps,
-                            *(getattr(self, key) for key in FLIGHT_KEYS), *self.returns.T], 1)
+                            *(getattr(self, key) for key in FLIGHT_KEYS), *self.returns.T,
+                            self.short_route], 1)
         self.episodes.append(rows[done_ids])
         final_obs = {k: v[done_ids] for k, v in obs.items()}
         self.reset(done_ids)
@@ -185,7 +201,7 @@ class NavEnv:
     def _tensors(self) -> dict[str, Tensor]:
         """Everything an unfinished episode depends on, except the drones."""
         own = ("goal", "acc", "frame", "steps", "last_action", "returns", "motion_steps",
-               "jerk_sq_sum", *FLIGHT_KEYS)
+               "jerk_sq_sum", "short_route", *FLIGHT_KEYS)
         seen = ("dist", "origin", "newest", "age")
         return ({k: getattr(self, k) for k in own} | {k: getattr(self.observer, k) for k in seen}
                 | {"map_id": self.world.map_id, "time_s": self.world.time_s})
@@ -201,7 +217,7 @@ class NavEnv:
                 value.copy_(tensors[key])
             elif key in (*MOTION_KEYS, "jerk_sq_sum"):
                 value.fill_(torch.nan)  # these unfinished flights lack their earlier measurements
-            elif key == "motion_steps":
+            elif key in ("motion_steps", "short_route"):
                 value.zero_()
             else:
                 raise KeyError(key)
