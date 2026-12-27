@@ -6,6 +6,15 @@ agile reward and 5,000-update density curriculum. Reserve the test split.
     STOP=1000 scripts/run_group.sh mc_sum 0
     STOP=1000 RESULTS=results/agile/single scripts/run_group.sh single 0
     STOP=1000 SHORT_ROUTE_SHARE=0.25 scripts/run_group.sh mc_sum 0
+    STOP=1000 HINDSIGHT=1 RESULTS=results/agile/hindsight/single scripts/run_group.sh single 0
+    STOP=1000 HINDSIGHT=1 RESULTS=results/agile/hindsight/mc_sum scripts/run_group.sh mc_sum 0
+
+The hindsight pilots write to `results/agile/hindsight/`. They replay actions
+toward goals reached later in the same safe rollout segment using a bounded
+actor-only imitation step. PPO advantages and probability ratios still use the
+original rollout. The relabeled observations retain the recorded lidar frame.
+This tests hindsight imitation within PPO. A SAC/HER comparison would use a
+separate off-policy learner and replay buffer.
 
 The trainer and evaluator write under `results/agile/`, with `single/` and
 `short_routes/` subdirectories for the additional arms. Where a checkpoint for

@@ -86,20 +86,25 @@ class Env(Protocol):
     def step(self, action: Tensor) -> Step: ...
 
 
-def collect(env: Env, learner: "PPO", obs: Obs) -> tuple[dict, Obs]:
+def collect(env: Env, learner: "PPO", obs: Obs, hindsight: bool = False) -> tuple[dict, Obs]:
     """One rollout for PPO.update, and the observation to continue from."""
     rows: list[dict[str, Tensor]] = []
     all_obs, finals, slots = [obs], [], []
     for t in range(learner.ppo.rollout_steps):
+        extra = {}
+        if hindsight:
+            extra = {"position": env.drones.state[0].clone(), "frame": env.frame.clone()}
         action, logp = learner.act(obs)
         step = env.step(action)
+        if hindsight:
+            extra["clearance"] = env.step_clearance.clone()
         done = torch.zeros_like(step.terminated)
         if len(step.done_ids):
             done[step.done_ids] = True
             finals.append(step.final_obs)
             slots.append(t * len(done) + step.done_ids)
         rows.append({"action": action, "logp": logp, "reward": step.reward,
-                     "terminated": step.terminated, "done": done})
+                     "terminated": step.terminated, "done": done, **extra})
         obs = step.obs
         all_obs.append(obs)
     rollout: dict = {key: torch.stack([row[key] for row in rows]) for key in rows[0]}

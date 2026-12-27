@@ -14,6 +14,11 @@
   - Scalar critic: `STOP=1000 RESULTS=results/agile/single scripts/run_group.sh single 0`.
   - Short-route curriculum: `STOP=1000 SHORT_ROUTE_SHARE=0.25 scripts/run_group.sh mc_sum 0`,
     under `results/agile/short_routes/`. The logs separate short and full training routes.
+- **First screen.** At update 1,000 the standard `mc_sum` and `single` pilots had 0/160
+  development arrivals. The short-route arm had 18/160 arrivals and 139 collisions.
+- **Hindsight pilots.** Run seed 0 for both critics with `HINDSIGHT=1 STOP=1000`.
+  They use an auxiliary imitation step on achieved future goals and preserve the
+  original PPO objectives. Results are under `results/agile/hindsight/`.
 - **Comparison.** The evaluator replays the matched legacy checkpoint when available,
   saves per-route metrics under `baseline/dev/` and `eval/dev/`, and writes paired
   figures under `comparisons/`. `tracks/` contains traces for representative agile
