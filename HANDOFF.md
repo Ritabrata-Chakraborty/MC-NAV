@@ -1,5 +1,25 @@
 # Handoff
 
+- **Full budget requested.** The matched cohort is `mc_sum`, `single`, and each
+  with the existing hindsight imitation flag. Use seed 0 and 5,000 updates per run
+  (40,960,000 transitions), matching iteration 1. Resume checkpoints with the
+  original settings and omit `STOP`. The laptop user service
+  `mcnav-agile-full-budget.service` waits for the current screen, then runs the
+  hindsight pair and the plain pair sequentially. Follow its journal for status.
+  The short-route pilot is outside this four-arm cohort.
+- **Powered-descent pilot.** All four full-budget evaluations are synced.
+  `src.learn.powered_descent` compares an upright controller and a 180° flip
+  teacher in Isaac, then warm-starts `mc_sum` + hindsight from its update-5,000
+  checkpoint. It trains on clear corridors in the training maps and evaluates
+  on separate development corridors. The flip teacher recovered on 33 of 128
+  training corridors and won zero paired arrival-time comparisons against the
+  upright controller. The initial, focused, and teacher-correction passes all
+  had zero powered recoveries on 128 development corridors. The final
+  teacher-correction policy inverted on 82 flights, applied downward thrust on
+  34, and collided on 43, up from 6 before training. Treat these checkpoints as
+  pilot artifacts. The results and checkpoints are synced under
+  `results/agile/powered_descent{,_focused,_aggregate}/`.
+
 - **Branch and plan.** `agile` runs three seed-0 pilots with the terminal 20 s deadline,
   clearance-sensitive reward and bounded jerk cost. The [Agile Flight Plan](docs/AGILE_FLIGHT_PLAN.md)
   and [runbook](docs/RUN_PROMPT.md) specify the screening decision. GitHub `main` contains

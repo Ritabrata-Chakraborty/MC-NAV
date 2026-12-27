@@ -49,3 +49,19 @@ The launcher refuses to run below 25 GB free. Keep the legacy checkpoints and
 agile artifacts in separate result directories. Before any cleanup within
 MC-NAV, verify the required results and models are backed up on the laptop.
 Other lab projects and system settings stay outside this runbook.
+
+## Powered-Descent Training
+
+Run a separate maneuver pilot in lab Docker from the final `mc_sum` + hindsight
+weights. The teacher first rotates toward 180°, adds thrust while inverted, then
+brakes and recovers. Train only on clear training corridors and score on distinct
+development corridors. Standard development routes are a separate benchmark.
+
+    scripts/docker_run.sh python -m src.learn.powered_descent --aggregate --steps 3000 \
+        --checkpoint results/agile/hindsight/mc_sum/mc_sum_s0/iter_05000.pt \
+        --out results/agile/powered_descent_aggregate
+
+The output includes a policy checkpoint and before/after outcome counts. The
+upright control gives the speed comparison. A powered recovery requires arrival,
+no contact, and a settled upright vehicle at the end of the five-second check.
+Keep the benchmark checkpoint as the reference while assessing transfer.
