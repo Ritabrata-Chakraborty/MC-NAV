@@ -85,3 +85,19 @@ overshoot. Evaluation uses development maps and includes the final checkpoint.
 and command slew and jerk. All three use the same discount, and their raw
 advantages are summed before joint normalization. The hindsight step only
 updates the actor, so it introduces no additional critic target.
+
+## Sparse-to-Dense Hindsight Runs
+
+Use the same paired seed-0 runs and a 30,000-episode budget. During the first
+15,000 completed episodes, advance one density every 1,500 episodes. Keep
+the usual 20% probability of revisiting sparser maps after the first stage.
+After the rollout that crosses 15,000, new resets sample all ten densities
+equally. Flights already in progress finish on their current maps. The
+trainer saves a checkpoint at the phase boundary and logs its reset odds.
+
+    HINDSIGHT=1 DENSITY_RAMP_EPISODES=15000 EPISODES=30000 \
+      BASELINE=results/agile/curriculum_30k/reference \
+      RESULTS=results/agile/curriculum_30k/mc_sum_her scripts/run_group.sh mc_sum 0
+    HINDSIGHT=1 DENSITY_RAMP_EPISODES=15000 EPISODES=30000 \
+      BASELINE=results/agile/curriculum_30k/reference \
+      RESULTS=results/agile/curriculum_30k/single_her scripts/run_group.sh single 0

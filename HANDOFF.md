@@ -1,9 +1,16 @@
 # Handoff
 
+- **Sparse-to-dense hindsight pair.** The two seed-0 arms under
+  `results/agile/curriculum_30k/` run in parallel. The density increases
+  every 1,500 completed episodes through episode 15,000, then resets
+  sample all ten densities equally through episode 30,000. The evaluator
+  watches the saved phase-boundary and final checkpoints as well as the
+  regular series. The same laptop sync service pulls the new artifacts.
+
 - **Mixed-density hindsight pair.** Fresh seed-0 `mc_sum` and `single` runs
   under `results/agile/mixed_30k/` target 30,000 completed simulator episodes
-  each, with all ten densities sampled equally at every reset. They run in
-  parallel with separate development evaluators. The laptop sync service
+  each, with all ten densities sampled equally at every reset. Both finished
+  training with 30,004 and 30,006 episodes, respectively. The laptop sync service
   pulls logs, checkpoints, plots, and GIFs every minute. Use the commands in
   [the runbook](docs/RUN_PROMPT.md#mixed-density-hindsight-runs) to resume.
 

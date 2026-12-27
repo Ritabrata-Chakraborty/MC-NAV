@@ -17,6 +17,7 @@ if [[ "${HINDSIGHT:-0}" == 1 ]]; then
     extra+=(--hindsight)
 fi
 [[ "${MIXED_DENSITIES:-0}" != 1 ]] || extra+=(--mixed-densities)
+[[ -z "${DENSITY_RAMP_EPISODES:-}" ]] || extra+=(--density-ramp-episodes "$DENSITY_RAMP_EPISODES")
 [[ -z "${EPISODES:-}" ]] || extra+=(--episodes "$EPISODES")
 RESULTS="${RESULTS:-$default_results}"
 
