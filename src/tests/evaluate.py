@@ -124,6 +124,8 @@ def is_finished(run: Path, split: str, until: int | None = None) -> bool:
     if not (run / "run.json").exists():
         return False
     last = json.loads((run / "run.json").read_text())["ppo"]["updates"]
+    if (completion := run / "completion.json").exists():
+        last = json.loads(completion.read_text())["update"]
     if until is not None:
         last = min(last, until)
     return (run / f"eval/{split}/iter_{last:05d}.json").exists()

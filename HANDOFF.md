@@ -1,5 +1,12 @@
 # Handoff
 
+- **Mixed-density hindsight pair.** Fresh seed-0 `mc_sum` and `single` runs
+  under `results/agile/mixed_30k/` target 30,000 completed simulator episodes
+  each, with all ten densities sampled equally at every reset. They run in
+  parallel with separate development evaluators. The laptop sync service
+  pulls logs, checkpoints, plots, and GIFs every minute. Use the commands in
+  [the runbook](docs/RUN_PROMPT.md#mixed-density-hindsight-runs) to resume.
+
 - **Full budget requested.** The matched cohort is `mc_sum`, `single`, and each
   with the existing hindsight imitation flag. Use seed 0 and 5,000 updates per run
   (40,960,000 transitions), matching iteration 1. Resume checkpoints with the

@@ -65,3 +65,23 @@ The output includes a policy checkpoint and before/after outcome counts. The
 upright control gives the speed comparison. A powered recovery requires arrival,
 no contact, and a settled upright vehicle at the end of the five-second check.
 Keep the benchmark checkpoint as the reference while assessing transfer.
+
+## Mixed-Density Hindsight Runs
+
+On the lab, launch each seed-0 arm in Docker. New runs start from scratch.
+Rerunning the same command resumes its checkpoint. All ten training densities
+have equal probability at every reset. The budget counts completed simulations
+including arrivals, collisions, and timeouts, with up to one rollout of
+overshoot. Evaluation uses development maps and includes the final checkpoint.
+
+    HINDSIGHT=1 MIXED_DENSITIES=1 EPISODES=30000 \
+      BASELINE=results/agile/mixed_30k/reference \
+      RESULTS=results/agile/mixed_30k/mc_sum_her scripts/run_group.sh mc_sum 0
+    HINDSIGHT=1 MIXED_DENSITIES=1 EPISODES=30000 \
+      BASELINE=results/agile/mixed_30k/reference \
+      RESULTS=results/agile/mixed_30k/single_her scripts/run_group.sh single 0
+
+`mc_sum` keeps one critic each for goal and deadline, contact and clearance,
+and command slew and jerk. All three use the same discount, and their raw
+advantages are summed before joint normalization. The hindsight step only
+updates the actor, so it introduces no additional critic target.

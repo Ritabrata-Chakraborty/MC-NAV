@@ -16,6 +16,8 @@ if [[ "${HINDSIGHT:-0}" == 1 ]]; then
     default_results=results/agile/hindsight
     extra+=(--hindsight)
 fi
+[[ "${MIXED_DENSITIES:-0}" != 1 ]] || extra+=(--mixed-densities)
+[[ -z "${EPISODES:-}" ]] || extra+=(--episodes "$EPISODES")
 RESULTS="${RESULTS:-$default_results}"
 
 (( $# >= 2 && $# <= MAX_SEEDS + 1 )) || { echo "Usage: $0 METHOD SEED [up to $MAX_SEEDS]" >&2; exit 2; }
