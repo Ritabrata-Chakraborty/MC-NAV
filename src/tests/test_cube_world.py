@@ -1,12 +1,14 @@
 """Check the batched maps against ObstacleMap and brute force."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 import torch
 
 import config as Config
 from src.dnav.dnav_paper import sphere_rays
-from src.env.cube_world import CubeWorld
+from src.env.cube_world import CubeWorld, clear_short_pairs
 from src.maps.config import MapConfig
 from src.maps.generate import generate_map
 
@@ -95,6 +97,31 @@ def test_routes_are_long_enough_and_on_the_right_map(world):
         assert {tuple(p[:3]) for p in used} <= {tuple(p) for p in room.points.astype("f4").round(3)}
         wanted = 2 * len(room.pairs(Config.TaskConfig.min_route_m))
         assert len({tuple(p) for p in used}) == wanted  # every pair in both directions
+
+
+def test_short_routes_exclude_static_and_swept_boxes(world):
+    room = world.maps[0]
+    moving = replace(room.dynamic, path_start=np.array([[-6., 2., 5.]]),
+                     path_end=np.array([[-6., 4., 5.]]), size_max=np.ones((1, 3)))
+    room = replace(room, dynamic=moving, static_center=np.array([[-3., 0., 5.]]),
+                   static_size=np.ones((1, 3)), points=np.array([
+                       [-6., 0., 5.], [0., 0., 5.], [-6., 6., 5.], [0., 6., 5.],
+                       [-9.8, 6., 5.],
+                   ]))
+    pairs = set(map(tuple, clear_short_pairs(room, 0.9)))
+    assert (2, 3) in pairs
+    assert (0, 1) not in pairs and (0, 2) not in pairs
+    assert all(4 not in pair for pair in pairs)
+
+
+def test_short_routes_mix_with_full_routes(world):
+    world.enable_short_routes(Config.TASK_PRESETS["agile"])
+    map_id = torch.zeros(512, dtype=torch.long)
+    start, goal, short = world.sample_short_routes(map_id, torch.Generator().manual_seed(42), 0.25)
+    length = (goal - start).norm(dim=1)
+    assert 0.18 < short.float().mean() < 0.32
+    assert (length[short] >= 4).all() and (length[short] <= 10).all()
+    assert (length[~short] >= Config.TaskConfig.min_route_m).all()
 
 
 def test_splits_share_no_map_and_curriculum_goes_up():

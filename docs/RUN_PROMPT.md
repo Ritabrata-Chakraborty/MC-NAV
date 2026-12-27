@@ -1,13 +1,15 @@
 # Running the Agile Flight Pilot
 
-Run the single seed-0 `mc_sum` pilot on the lab PC inside Docker. Before launching,
-pull archived results and check that the previous experiment is stopped. Use the
-same maps and 5,000-update curriculum as the legacy run, with the test split reserved.
+Run the seed-0 comparison on the lab PC inside Docker. The arms use the same maps,
+agile reward and 5,000-update density curriculum. Reserve the test split.
 
     STOP=1000 scripts/run_group.sh mc_sum 0
+    STOP=1000 RESULTS=results/agile/single scripts/run_group.sh single 0
+    STOP=1000 SHORT_ROUTE_SHARE=0.25 scripts/run_group.sh mc_sum 0
 
-The trainer and evaluator write under `results/agile/`. Where the matching legacy
-checkpoint exists in `results/mc_sum_s0/`, the evaluator replays it on the same
+The trainer and evaluator write under `results/agile/`, with `single/` and
+`short_routes/` subdirectories for the additional arms. Where a checkpoint for
+the same legacy method and update exists, the evaluator replays it on the same
 development routes. The active run contains the matched legacy data in
 `baseline/dev/` and figure pairs in `comparisons/` and `tracks/`. `STOP` caps both
 the trainer and evaluator for screening while retaining the original curriculum.
@@ -22,16 +24,15 @@ routes and checkpoints. Early training plots are screening evidence.
 
 ## First Decision at Update 1,000
 
-Review the development checkpoints at 500, 750 and 1,000. Pause if the last two
-show no meaningful progress and a repeated collapse into early collisions or
-stagnant timeouts. Describe the specific failure and verify it against traces.
-If learning is viable, continue the same run and checkpoint history.
-
-    scripts/run_group.sh mc_sum 0
+Review the development checkpoints at 500, 750 and 1,000 at equal transition
+counts. Pause an arm if the last two show no meaningful progress and repeated
+early collisions or stagnant timeouts. Check the traces and the split between
+training arrivals on short and full routes. Continue the strongest viable arm
+with its original command and settings, omitting `STOP=1000`.
 
 Use the final five evaluations from 4,000 through 5,000 for the primary
-comparison. Choose at most one follow-up based on the bottleneck described in
-the [Agile Flight Plan](AGILE_FLIGHT_PLAN.md).
+comparison. The [Agile Flight Plan](AGILE_FLIGHT_PLAN.md) describes the criteria
+for further experiments.
 
 ## Disk and Recovery
 

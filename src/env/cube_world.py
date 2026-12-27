@@ -26,6 +26,32 @@ def load_maps(split: str) -> tuple[list[int], list[ObstacleMap]]:
     return [level for level, _ in names], [ObstacleMap.load(p) for p in paths]
 
 
+def clear_short_pairs(room: ObstacleMap, margin_m: float) -> np.ndarray:
+    """Short point pairs with a straight corridor clear for every obstacle phase."""
+    near, far = Config.SHORT_ROUTE_LENGTH_M
+    pairs = room.pairs(near)
+    ends = room.points[pairs]
+    corner = np.array([-room.size_m[0] / 2, -room.size_m[1] / 2, 0])
+    in_room = ((ends >= corner + margin_m)
+               & (ends <= corner + room.size_m - margin_m)).all(axis=(1, 2))
+    short = np.linalg.norm(ends[:, 1] - ends[:, 0], axis=1) <= far
+    pairs, ends = pairs[short & in_room], ends[short & in_room]
+
+    swept_low, swept_high = room.dynamic.swept()
+    low = np.vstack([room.static_center - room.static_size / 2, swept_low]) - margin_m
+    high = np.vstack([room.static_center + room.static_size / 2, swept_high]) + margin_m
+    start = ends[:, :1]
+    delta = ends[:, 1:] - start
+    parallel = delta == 0
+    divisor = np.where(parallel, 1, delta)
+    first, last = (low - start) / divisor, (high - start) / divisor
+    entry = np.where(parallel, -np.inf, np.minimum(first, last)).max(axis=2)
+    exit_ = np.where(parallel, np.inf, np.maximum(first, last)).min(axis=2)
+    outside = (parallel & ((start < low) | (start > high))).any(axis=2)
+    crosses = ~outside & (np.maximum(entry, 0) <= np.minimum(exit_, 1))
+    return pairs[~crosses.any(axis=1)]
+
+
 class CubeWorld:
     """Every drone flies alone in its own copy of a map, at its own time."""
 
@@ -62,12 +88,33 @@ class CubeWorld:
         return self._tensor(out)
 
     # ── Routes ───────────────────────────────────────────────────────────────
+    def enable_short_routes(self, task: Config.TaskConfig) -> None:
+        """Cache feasible short routes for training on these maps only."""
+        radius_m = math.hypot(task.body_radius_m, task.body_half_height_m)
+        pairs = [clear_short_pairs(room, radius_m + task.near_m) for room in self.maps]
+        if not any(map(len, pairs)):
+            raise ValueError("the training maps have no clear short routes")
+        self.num_short_pairs = self._tensor([len(p) for p in pairs])
+        self.short_pairs = self._pad(pairs, 0).long()
+
     def sample_routes(self, map_id: Tensor, rng: torch.Generator) -> tuple[Tensor, Tensor]:
         """Random start and goal [N, 3], every allowed pair and direction equally likely."""
         u = torch.rand(2, len(map_id), generator=rng, device=self.device)
         pair = self.pairs[map_id, (u[0] * self.num_pairs[map_id]).long()]
         pair = torch.where(u[1, :, None] < 0.5, pair, pair.flip(1))
         return self.points[map_id, pair[:, 0]], self.points[map_id, pair[:, 1]]
+
+    def sample_short_routes(self, map_id: Tensor, rng: torch.Generator,
+                            share: float) -> tuple[Tensor, Tensor, Tensor]:
+        """Mix clear short routes with the regular routes on the same sampled maps."""
+        start, goal = self.sample_routes(map_id, rng)
+        counts = self.num_short_pairs[map_id]
+        pick, direction, choose_short = torch.rand(3, len(map_id), device=self.device, generator=rng)
+        is_short = (choose_short < share) & (counts > 0)
+        pair = self.short_pairs[map_id, (pick * counts).long()]
+        pair = torch.where(direction[:, None] < 0.5, pair, pair.flip(1))
+        return (torch.where(is_short[:, None], self.points[map_id, pair[:, 0]], start),
+                torch.where(is_short[:, None], self.points[map_id, pair[:, 1]], goal), is_short)
 
     # ── Geometry ─────────────────────────────────────────────────────────────
     def boxes(self, ids: Tensor | slice = slice(None)) -> Boxes:

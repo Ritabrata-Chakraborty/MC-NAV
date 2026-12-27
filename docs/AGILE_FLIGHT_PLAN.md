@@ -1,12 +1,11 @@
 # Agile Flight Plan
 
-Start with **one new training run**. Compare `mc_sum` with the implemented `agile`
-preset against the completed `legacy` `mc_sum` run. Use the same controller, maps,
-development routes, seed, PPO settings and transition budget. This tests the reward
-and deadline package on the strongest working baseline in the copied results. If it
-produces reliable, smoother arrivals but seldom completes a full powered inversion,
-add one demonstration warm-start on the same method. The legacy critic and
-gradient-combination ablations already inform the choice of baseline.
+Screen three seed-0 arms with the `agile` reward. Use standard `mc_sum` as the
+control. Compare it with the scalar `single` critic and with `mc_sum` offered an
+easier reset on 25% of training episodes. This tests critic structure and
+exploration separately. Match the controller, training map schedule, optimizer,
+transition budget and all development routes. Use the completed legacy checkpoint
+for the same method when replaying reward changes.
 
 ## Evidence From the Completed Ablations
 
@@ -131,7 +130,7 @@ loop before PPO fine-tuning. [Deep Drone Acrobatics](https://arxiv.org/pdf/2006.
 [Learning High-Speed Flight in the Wild](https://rpg.ifi.uzh.ch/AgileAutonomy.html)
 [Time-Optimal Planning for Quadrotor Waypoint Flight](https://arxiv.org/pdf/2108.04537)
 
-## Minimal Run Sequence
+## Parallel Run Sequence
 
 1. **Reuse the baseline and qualify the measurement.** Use the existing `legacy`
    `mc_sum` checkpoints. Re-fly matched checkpoints with the current evaluator
@@ -139,24 +138,22 @@ loop before PPO fine-tuning. [Deep Drone Acrobatics](https://arxiv.org/pdf/2006.
    goals and obstacle phases, and repeat a fixed checkpoint to measure Isaac
    variability. Verify the reward fixtures and confirm from the traces that the
    teacher reaches full inversion before applying downward thrust.
-2. **Train `mc_sum` with the `agile` preset.** Screen at 500 and 1,000 updates on
-   the existing 5,000-update schedule, with development checkpoints every 250.
-   A zero-success checkpoint alone is weak evidence early on. Pause if repeated
-   checkpoints show near-total early crashes or mostly stagnant timeouts with
-   flat original-goal progress. Carry a viable run through the all-density phase
-   and compare equal-transition checkpoints, using the late five-checkpoint window
-   as the primary result. Interpret the effect at the level of the combined preset,
-   including its clock input.
-3. **Add at most one targeted training comparison for the observed bottleneck.**
-   If the run arrives reliably and the teacher qualifies a faster recovered
-   inversion that PPO rarely discovers, compare the same `agile` `mc_sum` with
-   one behavior-cloned warm-start. Match the PPO transition budget and reset mix,
-   and report demonstration cost. If the first run instead rarely sees feasible
-   arrivals, prioritize one on-policy reset comparison using short feasible routes
-   and reference states from training maps, with normal full starts making up
-   75% of resets. If the run succeeds but a specific cost blocks safe braking or
-   a feasible tight pass, test only that coefficient against the existing run
-   and repeat the reward checks. Avoid crossing these interventions.
+2. **Run the three arms through the 1,000-update screen.** Use the existing
+   5,000-update schedule and evaluate every 250 updates. The short-route arm
+   samples 4–10 m point pairs on the same training maps. Its straight corridors
+   clear static obstacles and the full swept volume of moving blocks with a
+   margin for the body and proximity band. Each reset first picks the map using
+   the same curriculum. In a map with no qualifying short route, use the standard
+   route sampler. Log short and full training arrivals, completed episodes and
+   transitions separately. Every development flight uses the usual 15 m minimum.
+3. **Select by performance on the standard development routes.** A zero-success
+   checkpoint alone is weak evidence early on. Pause an arm if repeated checkpoints
+   show near-total early crashes or mostly stagnant timeouts with flat progress.
+   Carry the strongest viable arm through the all-density phase. Use the late
+   five-checkpoint window for the primary comparison at equal transition counts.
+   If the chosen arm arrives reliably and the teacher qualifies a faster recovered
+   inversion, a behavior-cloned warm-start can test whether PPO needs help
+   discovering the maneuver.
 
 **Conditional extensions.** Extra episodes are useful when they add successful
 approaches or recovery experience. Extend a working agile run to 7,500 updates only
@@ -170,10 +167,9 @@ progress becomes common while assigned-goal arrivals still plateau after the
 targeted pilot. [Curriculum Schedule](../config.py)
 [Resume Checks](../src/learn/train.py#L49) [HER Decision](https://github.com/Ritabrata-Chakraborty/MC-NAV/blob/main/docs/BENCHMARK_PLAN.md#6-her-decision)
 
-Spend any additional comparison budget on paired repeatability of the selected
-result. The agile question needs `mc_sum` with two reward presets, with one targeted
-follow-up when warranted. The broader critic, width, ensemble, discount and
-gradient-combination results belong to the legacy benchmark.
+Use paired additional seeds to check repeatability of a viable result. The broader
+critic, width, ensemble, discount and gradient-combination results are available in
+the legacy benchmark.
 
 ## Monitoring and Plot Titles
 

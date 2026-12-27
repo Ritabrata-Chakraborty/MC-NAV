@@ -22,7 +22,7 @@ LOG_EVERY, SAVE_EVERY, KEEP_EVERY = 10, 250, 250  # updates
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--method", choices=("mc_sum",), default="mc_sum")
+    parser.add_argument("--method", choices=Config.AGILE_METHODS, default="mc_sum")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--updates", type=int, default=Config.PPOConfig.updates,
                         help="the curriculum stretches to fit")
@@ -30,9 +30,14 @@ def parse_args() -> argparse.Namespace:
                         "curriculum; the same command without it continues")
     parser.add_argument("--lr", type=float, default=Config.PPOConfig.learning_rate)
     parser.add_argument("--reward-preset", choices=("agile",), default="agile")
+    parser.add_argument("--short-route-share", type=float, default=0,
+                        help="fraction of training resets offered a clear short route")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--device", default="cuda:0")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if not 0 <= args.short_route_share <= 1:
+        parser.error("--short-route-share must be between 0 and 1")
+    return args
 
 
 def train(args: argparse.Namespace) -> None:
@@ -48,19 +53,24 @@ def train(args: argparse.Namespace) -> None:
     results = ROOT / "results"
     if args.reward_preset != "legacy":
         results /= args.reward_preset
+    if args.short_route_share:
+        results /= "short_routes"
     out = args.out or results / f"{args.method}_s{args.seed}"
     task, method = Config.TASK_PRESETS[args.reward_preset], Config.METHODS[args.method]
     ppo = replace(Config.PPOConfig(), updates=args.updates, learning_rate=args.lr)
     settings = {"method": args.method, "seed": args.seed, "task_config": asdict(task),
                 "method_config": asdict(method), "ppo": asdict(ppo),
                 "maps": [name for _, name in Config.map_names("train")]}
+    if args.short_route_share:
+        settings["short_route_share"] = args.short_route_share
     # Through JSON, so tuples compare equal to the lists read back from an older run.
     settings = json.loads(json.dumps(settings))
     out.mkdir(parents=True, exist_ok=True)
     if (out / "run.json").exists():
         old = json.loads((out / "run.json").read_text())
         old["task_config"] = asdict(Config.TaskConfig(**old["task_config"]))
-        if any(old.get(key) != value for key, value in settings.items()):
+        if any(old.get(key) != value for key, value in settings.items()) or (
+                old.get("short_route_share", 0) != args.short_route_share):
             raise ValueError(f"{out} holds a run with other settings; choose another --out")
     versions = {"torch": torch.__version__, "python": sys.version.split()[0]}
     (out / "run.json").write_text(json.dumps(settings | {"versions": versions}, indent=2))
@@ -69,7 +79,8 @@ def train(args: argparse.Namespace) -> None:
     torch.manual_seed(args.seed)
     levels, maps = load_maps("train")
     level_of = torch.tensor(levels, device=args.device)
-    env = NavEnv(CubeWorld(maps, ppo.num_envs, args.device), drones, task, args.seed)
+    env = NavEnv(CubeWorld(maps, ppo.num_envs, args.device), drones, task, args.seed,
+                 args.short_route_share)
     learner = PPO(lambda width: Encoder(task, width), ACT_DIM, method, ppo, args.device)
 
     def set_level_odds(update: int) -> None:
@@ -128,6 +139,10 @@ def train(args: argparse.Namespace) -> None:
             flown = torch.zeros(len(Config.MAPS), device=args.device)
             row["steps_by_level"] = flown.index_add_(0, level_of, env.map_steps).tolist()
             env.map_steps.zero_()
+            if args.short_route_share:
+                row["short_route_steps"] = env.short_route_steps.item()
+                row["full_route_steps"] = int(sum(row["steps_by_level"])) - row["short_route_steps"]
+                env.short_route_steps.zero_()
             seconds = time.time() - clock
             row |= {"update": update, "steps": update * ppo.rollout_steps * ppo.num_envs,
                     "s_per_update": seconds / len(stats), "fly_share": fly_s / seconds,
@@ -151,7 +166,7 @@ def train(args: argparse.Namespace) -> None:
 
 def summarize(rows: list[list[float]], keys: tuple[str, ...], levels: list[int]) -> dict:
     """Episode counts, outcome rates and means, overall and per density level."""
-    from src.env.nav_env import HIT, OUTCOMES
+    from src.env.nav_env import GOAL, HIT, OUTCOMES
     outcome = [int(row[0]) for row in rows]
     level = [levels[int(row[1])] for row in rows]
     out = {"episodes": len(rows)}
@@ -160,6 +175,12 @@ def summarize(rows: list[list[float]], keys: tuple[str, ...], levels: list[int])
         out[f"{name}_by_level"] = [sum(o == code and v == k for o, v in zip(outcome, level))
                                    for k in range(len(Config.MAPS))]
     out["collision"] = (sum(o >= HIT for o in outcome) / len(rows)) if rows else None
+    short_index = keys.index("short_route")
+    short_outcomes = [o for row, o in zip(rows, outcome) if row[short_index]]
+    out["short_route_episodes"] = len(short_outcomes)
+    out["short_route_arrivals"] = short_outcomes.count(GOAL)
+    out["full_route_episodes"] = len(rows) - len(short_outcomes)
+    out["full_route_arrivals"] = outcome.count(GOAL) - out["short_route_arrivals"]
     for i, key in enumerate(keys[2:], 2):
         values = [row[i] for row in rows if math.isfinite(row[i])]
         out[f"episode_{key}"] = sum(values) / len(values) if values else None

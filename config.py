@@ -64,6 +64,7 @@ TASK_PRESETS = {
                      timeout_cost=9.0, near_m=0.65, near_cost=0.60, near_power=3.0,
                      jerk_cost=0.10),
 }
+SHORT_ROUTE_LENGTH_M = (4.0, 10.0)
 
 
 # ── PPO (D-NAV values where D-NAV defines them) ──────────────────────────────
@@ -134,6 +135,7 @@ METHODS = {
     "mc_upgrad": MethodConfig(is_decomposed=True, norm="channel", combine="upgrad"),
     "mc_config": MethodConfig(is_decomposed=True, norm="channel", combine="config"),
 }
+AGILE_METHODS = ("mc_sum", "single")
 
 
 # ── Lagrangian safety weight ─────────────────────────────────────────────────

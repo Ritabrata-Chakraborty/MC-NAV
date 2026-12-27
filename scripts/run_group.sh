@@ -3,21 +3,25 @@
 # Everything keeps running after logout; the same command resumes stopped runs.
 # STOP ends early but keeps the full curriculum, which a smaller UPDATES would shorten.
 # Other settings (UPDATES, LR) need their own RESULTS folder, e.g. results/lr_2e-4.
-# Usage: [STOP=500] [RESULTS=results/agile] scripts/run_group.sh mc_sum SEED...
+# Usage: [STOP=500] [SHORT_ROUTE_SHARE=0.25] scripts/run_group.sh METHOD SEED...
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MAX_SEEDS=3  # one RTX A5000 gains nothing from more
-RESULTS="${RESULTS:-results/agile}"
-BASELINE="${BASELINE:-results/mc_sum_s0}"
+SHORT_ROUTE_SHARE="${SHORT_ROUTE_SHARE:-}"
+default_results=results/agile
+[[ -z "$SHORT_ROUTE_SHARE" ]] || default_results=results/agile/short_routes
+RESULTS="${RESULTS:-$default_results}"
 
 (( $# >= 2 && $# <= MAX_SEEDS + 1 )) || { echo "Usage: $0 METHOD SEED [up to $MAX_SEEDS]" >&2; exit 2; }
 method="$1"
-[[ "$method" == mc_sum ]] || { echo 'The agile pilot uses mc_sum.' >&2; exit 2; }
+[[ "$method" == mc_sum || "$method" == single ]] || { echo 'Use mc_sum or single.' >&2; exit 2; }
+BASELINE="${BASELINE:-results/${method}_s0}"
 shift
 cd "$ROOT"
 group="$(basename "$RESULTS")-"  # keeps runs with other settings apart
 [[ "$RESULTS" == results ]] && group=""
+[[ "$RESULTS" == results/agile/* ]] && group="agile-$group"
 mkdir -p "$RESULTS/logs"
 
 start() {  # NAME CMD...: one detached container, logging to $RESULTS/logs/NAME.log
@@ -39,7 +43,7 @@ for seed in "$@"; do
     start "${method}_s$seed" python -m src.learn.train --method "$method" --seed "$seed" \
         --out "$RESULTS/${method}_s$seed" \
         ${UPDATES:+--updates "$UPDATES"} ${STOP:+--stop "$STOP"} \
-        ${LR:+--lr "$LR"}
+        ${LR:+--lr "$LR"} ${SHORT_ROUTE_SHARE:+--short-route-share "$SHORT_ROUTE_SHARE"}
 done
 eval_args=(--watch)
 [[ -f "$BASELINE/run.json" ]] && eval_args+=(--baseline "$BASELINE")

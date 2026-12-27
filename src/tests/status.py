@@ -53,5 +53,5 @@ def show(run: Path) -> None:
 
 
 if __name__ == "__main__":
-    for path in sorted((ROOT / "results/agile").glob("*/run.json")):
+    for path in sorted((ROOT / "results/agile").rglob("run.json")):
         show(path.parent)
