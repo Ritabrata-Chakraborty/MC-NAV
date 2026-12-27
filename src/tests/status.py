@@ -1,4 +1,4 @@
-"""Print the progress and newest results of every run in results/. Needs no packages."""
+"""Print the progress and newest evaluations of the active agile runs."""
 
 import json
 from datetime import datetime, timedelta
@@ -53,5 +53,5 @@ def show(run: Path) -> None:
 
 
 if __name__ == "__main__":
-    for path in sorted((ROOT / "results").glob("**/run.json")):
+    for path in sorted((ROOT / "results/agile").glob("*/run.json")):
         show(path.parent)

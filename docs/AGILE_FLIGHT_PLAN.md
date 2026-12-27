@@ -41,7 +41,7 @@ median RMS jerk of 78.0 m/s³ and median peak jerk of 245.9 m/s³ among arrivals
 None of the 35 arrivals with a goal at least 5 m lower registered a powered
 inversion. The `agile` preset has passed an Isaac smoke run according to the handoff.
 Its effect on flight quality and arrival still needs the paired pilot.
-[Legacy Motion Replay](../results/agile_monitoring_preview/mc_sum_dev_05000.json)
+[Legacy Motion Replay](https://github.com/Ritabrata-Chakraborty/MC-NAV/blob/main/results/agile_monitoring_preview/mc_sum_dev_05000.json)
 [Agile Smoke Run Record](../HANDOFF.md)
 
 ## Reward and Episode Semantics
@@ -168,7 +168,7 @@ collision-free near misses cluster near the deadline on verified routes. Treat
 HER as a separate goal-conditioned off-policy study only if useful contact-free
 progress becomes common while assigned-goal arrivals still plateau after the
 targeted pilot. [Curriculum Schedule](../config.py)
-[Resume Checks](../src/learn/train.py#L49) [HER Decision](BENCHMARK_PLAN.md#6-her-decision)
+[Resume Checks](../src/learn/train.py#L49) [HER Decision](https://github.com/Ritabrata-Chakraborty/MC-NAV/blob/main/docs/BENCHMARK_PLAN.md#6-her-decision)
 
 Spend any additional comparison budget on paired repeatability of the selected
 result. The agile question needs `mc_sum` with two reward presets, with one targeted
@@ -207,4 +207,4 @@ arrivals without a worse upper tail or meaningful deterioration in those outcome
 For a speed claim, target a 15% paired arrival-time gain on qualified steep routes.
 Support it with the all-flight arrival curve and repeatable 180° powered descents
 with recovery. Treat seed 0 as screening evidence and keep the test split reserved
-for the frozen setup. [Benchmark Evaluation and Statistics](BENCHMARK_PLAN.md#7-evaluation-and-statistics)
+for the frozen setup. [Benchmark Evaluation and Statistics](https://github.com/Ritabrata-Chakraborty/MC-NAV/blob/main/docs/BENCHMARK_PLAN.md#7-evaluation-and-statistics)

@@ -25,7 +25,7 @@ Current state and next step: `HANDOFF.md`.
 ## Commands
 
     scripts/lab_sync.sh push                    # laptop -> lab (code only, deletes nothing)
-    scripts/lab_sync.sh pull                    # lab results and maps -> laptop
+    scripts/lab_sync.sh pull                    # agile results and maps -> laptop
     scripts/lab_sync.sh agile                   # pull agile logs, plots, animations and checkpoints
     scripts/status.sh                           # progress, lab use and free disk
     # on the lab, from ~/mc-nav; "python" in the container is Isaac Sim's
@@ -41,7 +41,6 @@ Current state and next step: `HANDOFF.md`.
     scripts/docker_run.sh python -m src.env.make_maps --split train dev test   # missing maps only
     scripts/docker_run.sh python -m src.env.make_maps --engines gazebo isaac   # ten viewable maps
     RENDER=1 scripts/docker_run.sh python -m src.draw.render_isaac_maps
-    scripts/docker_run.sh python -m src.tests.eval_dnav --scene medium --maps 0 1 --out results/X.json
     scripts/view_level.sh NAME                  # laptop: view a map in Gazebo
 
 ## Layout
@@ -57,13 +56,12 @@ agent code goes in `temp/` (not in Git, but synced to the lab so it can run ther
   `make_maps.py` writes the benchmark's maps
 - `src/learn/`: `ppo.py` the one learner and rollout loop; `aggregators.py` TorchJD wrappers;
   `train.py`
-- `src/dnav/`: `dnav_paper.py` D-NAV lidar observation and encoder, adapted to the cubes;
-  `dnav_world.py`, `dnav_policy.py` the released checkpoint in its own flat arena, for reference only
+- `src/dnav/`: D-NAV lidar encoder and shared quaternion and network utilities
 - `src/draw/`: `chase_gif.py` camera behind the UAV, drawn by ray casting (no Isaac renderer);
   `topdown_gif.py`; `plot.py`; `render_isaac_maps.py`
 - `src/maps/`: self-contained map generator with Gazebo and Isaac writers; saved maps in `maps/`
-- `src/tests/`: `test_*.py`; `evaluate.py` flies trained checkpoints; `eval_dnav.py` flies the released
-  one; `status.py` prints progress; `smoke_methods.py`; `toy_nav.py`, `free_drones.py` worlds without Isaac, never a source of
+- `src/tests/`: `test_*.py`; `evaluate.py` flies trained checkpoints; `status.py` prints progress;
+  `smoke_methods.py`; `toy_nav.py`, `free_drones.py` worlds without Isaac, never a source of
   results
 - `external/`: read-only references (not in Git). `papers/`: literature
 
@@ -137,8 +135,6 @@ agent code goes in `temp/` (not in Git, but synced to the lab so it can run ther
 - **Pilots:** `--updates` stretches the curriculum, so a short run meets dense maps early. Use `--stop`.
 - **Value loss differs from D-NAV's code on purpose:** the clipping reference is converted to the updated
   return normalization, and the larger loss is chosen per sample, not after averaging.
-- **D-NAV does not run as released:** its Isaac Sim 2023.1.0 image is no longer on NGC.
-  Ours is a port (`src/tests/eval_dnav.py`).
 - **Collisions:** the body disc touches a block or a side of the closed room, also checked halfway
   between control steps. Outcomes say what was hit (`hit_static`, `hit_moving`, `hit_room`).
 - **Two agents:** the maps were changed by another session while this one was editing. Check
