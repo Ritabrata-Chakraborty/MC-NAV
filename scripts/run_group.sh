@@ -19,6 +19,7 @@ fi
 [[ "${MIXED_DENSITIES:-0}" != 1 ]] || extra+=(--mixed-densities)
 [[ -z "${DENSITY_RAMP_EPISODES:-}" ]] || extra+=(--density-ramp-episodes "$DENSITY_RAMP_EPISODES")
 [[ -z "${EPISODES:-}" ]] || extra+=(--episodes "$EPISODES")
+[[ -z "${INIT_CHECKPOINT:-}" ]] || extra+=(--init-checkpoint "$INIT_CHECKPOINT")
 RESULTS="${RESULTS:-$default_results}"
 
 (( $# >= 2 && $# <= MAX_SEEDS + 1 )) || { echo "Usage: $0 METHOD SEED [up to $MAX_SEEDS]" >&2; exit 2; }

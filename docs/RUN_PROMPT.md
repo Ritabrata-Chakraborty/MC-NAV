@@ -101,3 +101,20 @@ trainer saves a checkpoint at the phase boundary and logs its reset odds.
     HINDSIGHT=1 DENSITY_RAMP_EPISODES=15000 EPISODES=30000 \
       BASELINE=results/agile/curriculum_30k/reference \
       RESULTS=results/agile/curriculum_30k/single_her scripts/run_group.sh single 0
+
+## Warm-Started Mixed-Density Fine-Tuning
+
+Start each arm from its best historical development checkpoint. Load the actor,
+critics, and value normalization, and start a fresh optimizer at a learning
+rate of 0.0002. Run 500 additional PPO updates with hindsight enabled and
+uniform density sampling. Use update zero in each new run as its reference.
+These starts were selected separately, so compare each arm to its own reference.
+
+    HINDSIGHT=1 MIXED_DENSITIES=1 UPDATES=500 LR=0.0002 \
+      INIT_CHECKPOINT=results/agile/hindsight/mc_sum/mc_sum_s0/iter_04500.pt \
+      BASELINE=results/agile/warm_start/reference \
+      RESULTS=results/agile/warm_start/mc_sum_warm_her scripts/run_group.sh mc_sum 0
+    HINDSIGHT=1 MIXED_DENSITIES=1 UPDATES=500 LR=0.0002 \
+      INIT_CHECKPOINT=results/agile/hindsight/single/single_s0/iter_01750.pt \
+      BASELINE=results/agile/warm_start/reference \
+      RESULTS=results/agile/warm_start/single_warm_her scripts/run_group.sh single 0

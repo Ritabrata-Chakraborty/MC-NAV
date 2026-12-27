@@ -1,5 +1,13 @@
 # Handoff
 
+- **Warm-started hindsight fine-tuning.** Two short runs under
+  `results/agile/warm_start/` start from historical development peaks
+  (`mc_sum` at update 4,500 with 99/160 arrivals and `single` at update
+  1,750 with 80/160). They run 500 additional mixed-density PPO updates
+  with a fresh optimizer at 0.0002 and the existing hindsight update.
+  Compare each arm to its own initialized checkpoint on development routes.
+  The lab sync service continues pulling artifacts.
+
 - **Sparse-to-dense hindsight pair.** The two seed-0 arms under
   `results/agile/curriculum_30k/` run in parallel. The density increases
   every 1,500 completed episodes through episode 15,000, then resets
