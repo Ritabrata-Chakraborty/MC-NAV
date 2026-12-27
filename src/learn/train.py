@@ -41,6 +41,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--short-route-share", type=float, default=0,
                         help="fraction of training resets offered a clear short route")
     parser.add_argument("--hindsight", action="store_true", help="auxiliary achieved-goal replay")
+    parser.add_argument("--init-checkpoint", type=Path,
+                        help="initialize a new run from a compatible training checkpoint")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--device", default="cuda:0")
     args = parser.parse_args()
@@ -51,6 +53,8 @@ def parse_args() -> argparse.Namespace:
     if args.density_ramp_episodes is not None and (
             args.episodes is None or not 0 < args.density_ramp_episodes < args.episodes):
         parser.error("--density-ramp-episodes requires a larger --episodes budget")
+    if args.init_checkpoint is not None and args.out is None:
+        parser.error("--init-checkpoint needs a separate --out directory")
     return args
 
 
@@ -91,6 +95,9 @@ def train(args: argparse.Namespace) -> None:
     ramp_episodes = args.density_ramp_episodes
     if ramp_episodes is not None:
         settings["density_ramp_episodes"] = ramp_episodes
+    init_checkpoint = str(args.init_checkpoint) if args.init_checkpoint is not None else None
+    if init_checkpoint is not None:
+        settings["init_checkpoint"] = init_checkpoint
     # Through JSON, so tuples compare equal to the lists read back from an older run.
     settings = json.loads(json.dumps(settings))
     out.mkdir(parents=True, exist_ok=True)
@@ -102,8 +109,13 @@ def train(args: argparse.Namespace) -> None:
                 or old.get("hindsight", False) != args.hindsight
                 or old.get("episode_budget") != args.episodes
                 or old.get("density_ramp_episodes") != ramp_episodes
+                or old.get("init_checkpoint") != init_checkpoint
                 or old.get("mixed_densities", False) != args.mixed_densities):
             raise ValueError(f"{out} holds a run with other settings; choose another --out")
+    if args.init_checkpoint is not None and not (out / "last.pt").exists():
+        source = json.loads(args.init_checkpoint.with_name("run.json").read_text())
+        if any(source[key] != settings[key] for key in ("method", "method_config", "task_config")):
+            raise ValueError(f"{args.init_checkpoint} uses a different method or task config")
     versions = {"torch": torch.__version__, "python": sys.version.split()[0]}
     (out / "run.json").write_text(json.dumps(settings | {"versions": versions}, indent=2))
 
@@ -151,6 +163,10 @@ def train(args: argparse.Namespace) -> None:
         print(f"RESUME at update {begin}", flush=True)
         obs = saved["obs"]
     else:
+        if args.init_checkpoint is not None:
+            initial = torch.load(args.init_checkpoint, map_location=args.device, weights_only=True)
+            learner.load_state_dict(initial["learner"]["model"])
+            print(f"INITIALIZED from {args.init_checkpoint} at update {initial['update']}", flush=True)
         set_level_odds(0)
         env.reset(env.ids)
         # Spread episode ages so time limits do not all fall in the same rollout.
