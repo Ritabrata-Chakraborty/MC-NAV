@@ -11,6 +11,11 @@ MAX_SEEDS=3  # one RTX A5000 gains nothing from more
 SHORT_ROUTE_SHARE="${SHORT_ROUTE_SHARE:-}"
 default_results=results/agile
 [[ -z "$SHORT_ROUTE_SHARE" ]] || default_results=results/agile/short_routes
+extra=()
+if [[ "${HINDSIGHT:-0}" == 1 ]]; then
+    default_results=results/agile/hindsight
+    extra+=(--hindsight)
+fi
 RESULTS="${RESULTS:-$default_results}"
 
 (( $# >= 2 && $# <= MAX_SEEDS + 1 )) || { echo "Usage: $0 METHOD SEED [up to $MAX_SEEDS]" >&2; exit 2; }
@@ -43,7 +48,7 @@ for seed in "$@"; do
     start "${method}_s$seed" python -m src.learn.train --method "$method" --seed "$seed" \
         --out "$RESULTS/${method}_s$seed" \
         ${UPDATES:+--updates "$UPDATES"} ${STOP:+--stop "$STOP"} \
-        ${LR:+--lr "$LR"} ${SHORT_ROUTE_SHARE:+--short-route-share "$SHORT_ROUTE_SHARE"}
+        ${LR:+--lr "$LR"} ${SHORT_ROUTE_SHARE:+--short-route-share "$SHORT_ROUTE_SHARE"} "${extra[@]}"
 done
 eval_args=(--watch)
 [[ -f "$BASELINE/run.json" ]] && eval_args+=(--baseline "$BASELINE")

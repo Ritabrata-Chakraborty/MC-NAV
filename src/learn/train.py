@@ -32,6 +32,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--reward-preset", choices=("agile",), default="agile")
     parser.add_argument("--short-route-share", type=float, default=0,
                         help="fraction of training resets offered a clear short route")
+    parser.add_argument("--hindsight", action="store_true", help="auxiliary achieved-goal replay")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--device", default="cuda:0")
     args = parser.parse_args()
@@ -49,12 +50,15 @@ def train(args: argparse.Namespace) -> None:
     from src.env.isaac_drones import IsaacDrones
     from src.env.nav_env import EPISODE_KEYS, HIT, NavEnv
     from src.learn.ppo import PPO, collect
+    from src.learn.hindsight import replay
 
     results = ROOT / "results"
     if args.reward_preset != "legacy":
         results /= args.reward_preset
     if args.short_route_share:
         results /= "short_routes"
+    if args.hindsight:
+        results /= "hindsight"
     out = args.out or results / f"{args.method}_s{args.seed}"
     task, method = Config.TASK_PRESETS[args.reward_preset], Config.METHODS[args.method]
     ppo = replace(Config.PPOConfig(), updates=args.updates, learning_rate=args.lr)
@@ -63,6 +67,8 @@ def train(args: argparse.Namespace) -> None:
                 "maps": [name for _, name in Config.map_names("train")]}
     if args.short_route_share:
         settings["short_route_share"] = args.short_route_share
+    if args.hindsight:
+        settings["hindsight"] = True
     # Through JSON, so tuples compare equal to the lists read back from an older run.
     settings = json.loads(json.dumps(settings))
     out.mkdir(parents=True, exist_ok=True)
@@ -70,7 +76,8 @@ def train(args: argparse.Namespace) -> None:
         old = json.loads((out / "run.json").read_text())
         old["task_config"] = asdict(Config.TaskConfig(**old["task_config"]))
         if any(old.get(key) != value for key, value in settings.items()) or (
-                old.get("short_route_share", 0) != args.short_route_share):
+                old.get("short_route_share", 0) != args.short_route_share
+                or old.get("hindsight", False) != args.hindsight):
             raise ValueError(f"{out} holds a run with other settings; choose another --out")
     versions = {"torch": torch.__version__, "python": sys.version.split()[0]}
     (out / "run.json").write_text(json.dumps(settings | {"versions": versions}, indent=2))
@@ -121,11 +128,13 @@ def train(args: argparse.Namespace) -> None:
     for update in range(begin + 1, end + 1):
         set_level_odds(update - 1)
         started, num_before = time.time(), len(env.episodes)
-        rollout, obs = collect(env, learner, obs)
+        rollout, obs = collect(env, learner, obs, hindsight=args.hindsight)
         fly_s += time.time() - started
         recent = env.episodes[num_before:]
         collision_rate = (torch.cat(recent)[:, 0] >= HIT).float().mean().item() if recent else None
         stats.append(learner.update(rollout, collision_rate))
+        if args.hindsight:
+            stats[-1].update(replay(learner, rollout, task.goal_radius_m))
         if not all(map(math.isfinite, stats[-1].values())):
             raise FloatingPointError(f"update {update}: {stats[-1]}")
         rewards.append(rollout["reward"].mean((0, 1)))
