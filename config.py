@@ -35,6 +35,7 @@ class TaskConfig:
 
     # Reward
     progress: float = 1.0  # per m closer to the goal
+    paid_speed_mps: float = 1000.0  # approaching faster than this earns nothing more
     goal_reward: float = 10.0
     hit_cost: float = 10.0
     timeout_cost: float = 0.0
@@ -63,7 +64,7 @@ class PPOConfig:
     entropy_coef: float = 1e-3
     init_std: float = 0.5
     min_std: float = 0.05
-    gamma: float = 0.99
+    gamma: float = 0.995
     gae_lambda: float = 0.95
     max_grad_norm: float = 1.0
 

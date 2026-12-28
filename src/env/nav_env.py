@@ -142,7 +142,8 @@ class NavEnv:
     def _reward(self, goal_m: Tensor, gap: Tensor, outcome: Tensor, action: Tensor,
                 change: Tensor) -> Tensor:
         task = self.task
-        goal = (task.progress * (self.goal_m - goal_m) + task.goal_reward * (outcome == GOAL)
+        closer_m = (self.goal_m - goal_m).clamp_max(task.paid_speed_mps * task.dt_s)
+        goal = (task.progress * closer_m + task.goal_reward * (outcome == GOAL)
                 - task.timeout_cost * (outcome == TIMEOUT))
         near = (1 - gap / task.near_m).clamp(0, 1).square()
         closing = (self.gap_m - gap) / task.dt_s

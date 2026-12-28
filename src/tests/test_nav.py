@@ -118,6 +118,18 @@ def test_progress_sums_to_the_distance_flown(room):
     assert torch.allclose(total, TASK.progress * (before - env.goal_m), atol=1e-3)
 
 
+def test_fast_approach_and_late_braking_cost_reward(room):
+    task = replace(TASK, paid_speed_mps=5.0, closing_cost=1.0)
+    env = make_env(room, 2, task)
+    env.goal_m[:], env.gap_m[:] = 10.0, torch.tensor([1.1, 5.0])
+    flying, still = torch.full((2,), FLYING), torch.zeros(2, 4)
+    reward = env._reward(torch.tensor([9.8, 9.95]), torch.tensor([0.9, 4.8]), flying, still,
+                         torch.zeros(2))
+    assert torch.allclose(reward[:, 0], torch.tensor([0.1, 0.05]), atol=1e-5)
+    assert reward[0, 1] < -0.05  # 10 m/s at 0.9 m from a surface, where 4.2 m/s can still stop
+    assert reward[1, 1] == pytest.approx(-0.02 * (10 - 96**0.5), abs=1e-3)
+
+
 def test_gae_stops_at_the_end_of_an_episode():
     reward, value = torch.ones(3, 1, 1), torch.zeros(3, 1, 1)
     done = torch.tensor([[False], [True], [False]])

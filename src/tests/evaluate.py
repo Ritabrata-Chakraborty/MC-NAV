@@ -36,7 +36,8 @@ class Evaluator:
             from src.env.isaac_drones import IsaacDrones as Drones
         else:
             from src.env.free_drones import FreeDrones as Drones
-        self.env = NavEnv(CubeWorld(maps, len(rows), device), Drones(len(rows), device), task, 0)
+        drones = Drones(len(rows), device)  # Isaac has to start before CubeWorld loads Warp
+        self.env = NavEnv(CubeWorld(maps, len(rows), device), drones, task, 0)
 
     @torch.no_grad()
     def fly(self, learner: PPO, shown: tuple[int, ...] = ()) -> tuple[dict, list[dict]]:
