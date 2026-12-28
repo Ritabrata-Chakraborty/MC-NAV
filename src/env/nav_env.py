@@ -1,225 +1,186 @@
-"""Single-drone navigation in cube maps, batched: resets, observations, rewards and outcomes."""
+"""Single-drone navigation in cube maps, batched. Every episode end is a terminal state."""
 
 import math
+from dataclasses import dataclass
 from typing import Protocol
 
 import torch
 from torch import Tensor
 
 import config as Config
-from src.dnav.dnav_paper import Observer, goal_frame
-from src.dnav.dnav_world import quat_to_matrix
-from src.env import acro
-from src.env.cube_world import SURFACES, Boxes, CubeWorld
-from src.env.hummingbird import GRAVITY
-from src.learn.ppo import Obs, Step
+from src.env import observation as obs_lib
+from src.env.cube_world import SURFACES, CubeWorld
+from src.env.rotation import quat_to_matrix
 
 TIMEOUT, GOAL, HIT = range(3)  # a collision is HIT + index in SURFACES
 OUTCOMES = ("timeout", "success", *(f"hit_{name}" for name in SURFACES))
-MOTION_KEYS = ("jerk_rms_mps3", "jerk_peak_mps3", "near_surface_s", "open_low_speed_s",
-               "inverted_s", "powered_dive_s", "peak_descent_mps")
-FLIGHT_KEYS = ("clearance_m", "closest_goal_m", "path_m", "top_speed_mps", "max_tilt_deg",
-               "max_spin_rps", *MOTION_KEYS)
-EPISODE_KEYS = ("outcome", "map", "steps", *FLIGHT_KEYS, *Config.CHANNELS, "short_route")
-INVERTED_UP = math.cos(math.radians(170))
+FLYING = -1
+RINGS = ((0.5, 6), (1.0, 12))  # radius as a share of the outermost ring, balls on it
+# Per flight: sums or extremes over its steps
+METRICS = ("steps", "path_m", "top_speed_mps", "clearance_m", "closest_goal_m", "max_tilt_deg",
+           "jerk_sq", "change", "tilt_over_60_s", "inverted_s")
+Obs = dict[str, Tensor]
 
 
 class Drones(Protocol):
-    """src/env/isaac_drones.py, or src/tests/free_drones.py without Isaac."""
+    """src/env/free_drones.py for training, src/env/isaac_drones.py to confirm."""
 
     state: tuple[Tensor, Tensor, Tensor, Tensor]
 
     def configure(self, task: Config.TaskConfig) -> None: ...
     def place(self, start: Tensor, goal: Tensor, ids: Tensor) -> None: ...
     def step(self, command: Tensor) -> None: ...
-    def state_dict(self) -> dict[str, Tensor]: ...
-    def load_state_dict(self, saved: dict[str, Tensor]) -> None: ...
+
+
+@dataclass
+class Step:
+    """obs already belongs to the next episode where done."""
+
+    obs: Obs
+    reward: Tensor  # [N, 3] in config.CHANNELS order
+    done: Tensor
+    outcome: Tensor  # FLYING, TIMEOUT, GOAL or HIT + surface
+
+
+def body_balls(task: Config.TaskConfig, device: str) -> Tensor:
+    """Centers [19, 3] in the body frame of balls of radius body_half_height_m filling the disc."""
+    rim, points = task.body_radius_m - task.body_half_height_m, [(0.0, 0.0, 0.0)]
+    for share, count in RINGS:
+        points += [(share * rim * math.cos(2 * math.pi * k / count),
+                    share * rim * math.sin(2 * math.pi * k / count), 0.0) for k in range(count)]
+    return torch.tensor(points, device=device)
 
 
 class NavEnv:
     """Drones cannot see or touch each other, so each one is a single-UAV trial."""
 
-    def __init__(self, world: CubeWorld, drones: Drones, task: Config.TaskConfig,
-                 seed: int, short_route_share: float = 0) -> None:
-        self.world, self.drones, self.task = world, drones, task
-        self.short_route_share = short_route_share
-        if short_route_share:
-            world.enable_short_routes(task)
+    def __init__(self, world: CubeWorld, drones: Drones, task: Config.TaskConfig, seed: int) -> None:
+        self.world, self.drones, self.task, self.device = world, drones, task, world.device
         drones.configure(task)
-        self.device, n = world.device, len(world.map_id)
+        n = self.count = len(world.map_id)
         self.rng = torch.Generator(self.device).manual_seed(seed)
-        self.observer = Observer(task, n, self.device)
         self.map_odds = torch.ones(len(world.maps), device=self.device)
         self.ids = torch.arange(n, device=self.device)
+        self.rays = obs_lib.grid_rays(task, self.device)
+        self.balls = body_balls(task, self.device)
 
-        def zeros(*shape: int, dtype: torch.dtype = torch.float) -> Tensor:
-            return torch.zeros(n, *shape, dtype=dtype, device=self.device)
-        self.goal, self.acc, self.frame = zeros(3), zeros(3), zeros(3, 3)
-        self.steps, self.last_action = zeros(dtype=torch.long), zeros(acro.ACT_DIM)
-        for key in FLIGHT_KEYS:
-            setattr(self, key, zeros())
-        self.motion_steps, self.jerk_sq_sum = zeros(dtype=torch.long), zeros()
-        self.short_route = zeros(dtype=torch.bool)
-        self.short_route_steps = torch.zeros((), dtype=torch.long, device=self.device)
-        self.step_jerk, self.step_clearance = zeros(), zeros()
-        self.balls = acro.body_balls(task, self.device)
-        self.returns = zeros(len(Config.CHANNELS))
-        self.episodes: list[Tensor] = []  # finished ones, rows of EPISODE_KEYS
-        self.map_steps = torch.zeros(len(world.maps), device=self.device)  # flown per map
+        def zeros(*shape: int) -> Tensor:
+            return torch.zeros(n, *shape, device=self.device)
+        self.goal, self.frame, self.directions = zeros(3), zeros(3, 3), zeros(len(self.rays), 3)
+        self.steps, self.action, self.acc = zeros().long(), zeros(obs_lib.ACT_DIM), zeros(3)
+        self.goal_m, self.gap_m = zeros(), zeros()
+        rows, columns = (side // task.pool for side in task.ray_grid)
+        self.scans = zeros(task.frame_gap + 1, rows, columns)  # newest last
+        self.metrics = {key: zeros() for key in METRICS}
+        self.finished: list[Tensor] = []  # [outcome, map, *METRICS] of ended episodes
 
     # ── Episodes ─────────────────────────────────────────────────────────────
     def begin(self, ids: Tensor, map_id: Tensor, start: Tensor, goal: Tensor,
               time_s: Tensor) -> None:
-        """Start the given episodes."""
+        """Start the given episodes at rest; observe() must follow."""
         self.world.map_id[ids], self.world.time_s[ids] = map_id, time_s
-        self.goal[ids], self.frame[ids] = goal, goal_frame(goal - start)
         self.drones.place(start, goal, ids)
-        for value in (self.acc, self.steps, self.observer.age, self.returns, self.motion_steps,
-                      self.jerk_sq_sum, *(getattr(self, key) for key in FLIGHT_KEYS)):
+        self.goal[ids], self.goal_m[ids] = goal, (goal - start).norm(dim=1)
+        self.frame[ids] = frame = obs_lib.route_frame(goal - start)
+        self.directions[ids] = self.rays @ frame
+        for value in (self.steps, self.action, self.acc, *self.metrics.values()):
             value[ids] = 0
-        self.last_action[ids] = 0.5  # hovering
-        self.short_route[ids] = False
-        self.clearance_m[ids] = self.closest_goal_m[ids] = torch.inf
+        self.metrics["clearance_m"][ids] = self.metrics["closest_goal_m"][ids] = 1e3
+        self.gap_m[ids] = self.task.sense_range_m
 
     def reset(self, ids: Tensor) -> None:
         """Start random episodes on maps drawn with map_odds."""
         map_id = torch.multinomial(self.map_odds, len(ids), replacement=True, generator=self.rng)
-        is_short = None
-        if self.short_route_share:
-            start, goal, is_short = self.world.sample_short_routes(map_id, self.rng,
-                                                                  self.short_route_share)
-        else:
-            start, goal = self.world.sample_routes(map_id, self.rng)
+        start, goal = self.world.sample_routes(map_id, self.rng)
         phase = torch.rand(len(ids), generator=self.rng, device=self.device)
         self.begin(ids, map_id, start, goal, Config.MapConfig.loop_s * phase)
-        if is_short is not None:
-            self.short_route[ids] = is_short
 
-    def observe(self, ids: Tensor, boxes: Boxes | None = None) -> Obs:
-        """Policy inputs for drones ids. boxes are the blocks around them, if known already."""
-        pos, quat, vel, spin = self.drones.state
-        depth, points = self.observer.observe(self.world, boxes or self.world.boxes(ids), pos,
-                                              self.frame, ids)
-        rot = quat_to_matrix(quat[ids])
-        rates = torch.einsum("nji,nj->ni", rot, spin[ids])
-        state = acro.make_state(self.task, self.frame[ids], (self.goal - pos)[ids], vel[ids],
-                                self.acc[ids], rot, rates, self.last_action[ids])
-        if self.task.deadline_terminal:
-            remaining = (1 - self.steps[ids, None] / self.task.max_steps).clamp_min(0)
-            state = torch.cat((state, remaining), dim=1)
-        return {"depth": depth, "points": points, "state": state}
+    def observe(self, boxes: tuple[Tensor, Tensor] | None = None) -> Obs:
+        """Scan for every drone; call once per step."""
+        task, (pos, quat, vel, spin) = self.task, self.drones.state
+        distance = self.world.scan(boxes or self.world.boxes(), pos, self.directions,
+                                   task.sense_range_m)
+        scan, farthest = obs_lib.pool_scan(task, distance)
+        is_new = (self.steps == 0)[:, None, None, None]
+        older = torch.cat([self.scans[:, 1:], scan[:, None]], 1)
+        self.scans = torch.where(is_new, scan[:, None], older)
+        rot = quat_to_matrix(quat)
+        state = obs_lib.make_state(task, self.frame, self.goal - pos, vel, rot[:, :, 2], spin,
+                                   self.action, 1 - self.steps / task.max_steps)
+        return {"grid": obs_lib.make_grid(task, scan, farthest, self.scans[:, 0]), "state": state}
 
     # ── Stepping ─────────────────────────────────────────────────────────────
-    def advance(self, action: Tensor) -> tuple[Obs, Tensor, Tensor]:
-        """Fly one control step without resetting. Returns observation, channel rewards and the
-        outcome of this step [N]: GOAL, HIT + surface, or TIMEOUT for neither."""
+    def advance(self, action: Tensor) -> tuple[Tensor, Tensor]:
+        """Fly one control step. Returns channel rewards [N, 3] and outcomes [N]."""
+        task = self.task
+        action = action.clamp(-1, 1)
         old_pos, old_quat, old_vel, _ = self.drones.state
-        old_action = self.last_action
-        self.drones.step(acro.make_command(self.task, action))
+        self.drones.step(obs_lib.make_command(task, action, self.frame, quat_to_matrix(old_quat)))
         self.steps += 1
-        self.motion_steps += 1
-        self.last_action = action.clone()
-        pos, quat, vel, spin = self.drones.state
-        # Also check halfway: a corner passed between two steps is then missed by a few mm at most.
-        self.world.time_s += self.task.dt_s / 2
-        halfway = self._clearance(self.world.boxes(), (old_pos + pos) / 2,
-                                  acro.mean_attitude(old_quat, quat))
-        self.world.time_s += self.task.dt_s / 2
-        acceleration = (vel - old_vel) / self.task.dt_s
-        jerk = (acceleration - self.acc).norm(dim=1) / self.task.dt_s
-        jerk = torch.where(self.motion_steps > 1, jerk, 0.0)
-        self.acc = acceleration
+        pos, quat, vel, _ = self.drones.state
+        rot = quat_to_matrix(quat)
+        # Also check halfway, so that a corner passed between two steps is not missed.
+        self.world.time_s += task.dt_s / 2
+        middle = old_quat + torch.where((old_quat * quat).sum(1, True) < 0, -quat, quat)
+        middle = quat_to_matrix(middle / middle.norm(dim=1, keepdim=True))
+        halfway = self._clearance((old_pos + pos) / 2, middle)
+        self.world.time_s += task.dt_s / 2
+        gap, surface = torch.minimum(self._clearance(pos, rot), halfway).min(1)
 
-        boxes = self.world.boxes()
-        obs = self.observe(self.ids, boxes)
-        nearest, surface = torch.minimum(self._clearance(boxes, pos, quat), halfway).min(1)
-        self.step_jerk, self.step_clearance = jerk, nearest
-        goal_m, old_goal_m = (self.goal - pos).norm(dim=1), (self.goal - old_pos).norm(dim=1)
-        outcome = torch.where(goal_m < self.task.goal_radius_m, GOAL, TIMEOUT)
-        outcome = torch.where(nearest < 0, HIT + surface, outcome)
-        reward = acro.channel_rewards(self.task, old_goal_m, goal_m, outcome == GOAL,
-                                      outcome >= HIT, nearest, action - old_action,
-                                      is_timeout=self.steps >= self.task.max_steps, jerk_mps3=jerk)
-        self.path_m = self.path_m + (pos - old_pos).norm(dim=1)
-        self.clearance_m = torch.minimum(self.clearance_m, nearest)
-        self.closest_goal_m = torch.minimum(self.closest_goal_m, goal_m)
-        speed = vel.norm(dim=1)
-        self.top_speed_mps = torch.maximum(self.top_speed_mps, speed)
-        up = quat_to_matrix(quat)[:, 2, 2].clamp(-1, 1)  # -1 is upside down
-        self.max_tilt_deg = torch.maximum(self.max_tilt_deg, up.acos().rad2deg())
-        self.max_spin_rps = torch.maximum(self.max_spin_rps, spin.norm(dim=1))
-        self._measure_motion(jerk, speed, vel[:, 2], up, nearest)
-        self.returns = self.returns + reward
-        return obs, reward, outcome
+        goal_m = (self.goal - pos).norm(dim=1)
+        outcome = torch.where(self.steps >= task.max_steps, TIMEOUT, FLYING)
+        outcome = torch.where(goal_m < task.goal_radius_m, GOAL, outcome)
+        outcome = torch.where(gap < 0, HIT + surface, outcome)
+        change = (action - self.action).square().sum(1)
+        reward = self._reward(goal_m, gap, outcome, action, change)
+
+        acc = (vel - old_vel) / task.dt_s
+        self._measure(pos - old_pos, vel, rot, gap, goal_m, acc, change)
+        self.action, self.acc, self.goal_m, self.gap_m = action, acc, goal_m, gap
+        return reward, outcome
+
+    def _reward(self, goal_m: Tensor, gap: Tensor, outcome: Tensor, action: Tensor,
+                change: Tensor) -> Tensor:
+        task = self.task
+        goal = (task.progress * (self.goal_m - goal_m) + task.goal_reward * (outcome == GOAL)
+                - task.timeout_cost * (outcome == TIMEOUT))
+        near = (1 - gap / task.near_m).clamp(0, 1).square()
+        closing = (self.gap_m - gap) / task.dt_s
+        can_stop = (2 * task.brake_mps2 * gap.clamp_min(0)).sqrt()
+        excess = (closing - can_stop).clamp(0, 10)
+        safety = (-task.hit_cost * (outcome >= HIT)
+                  - task.dt_s * (task.near_cost * near + task.closing_cost * excess))
+        effort = (-task.change_cost * change - task.rate_cost * action[:, 1:].square().sum(1))
+        return torch.stack([goal, safety, effort], 1)
 
     def step(self, action: Tensor) -> Step:
         """advance(), then record and restart the episodes that ended."""
-        obs, reward, outcome = self.advance(action)
-        self.map_steps.index_add_(0, self.world.map_id, torch.ones_like(self.path_m))
-        if self.short_route_share:
-            self.short_route_steps.add_(self.short_route.sum())
-        terminated = outcome != TIMEOUT
-        expired = self.steps >= self.task.max_steps
-        done_ids = (terminated | expired).nonzero().squeeze(1)
-        if self.task.deadline_terminal:
-            terminated = terminated | expired
-        if not len(done_ids):
-            return Step(obs, reward, terminated, done_ids, None)
+        reward, outcome = self.advance(action)
+        done = outcome != FLYING
+        ids = done.nonzero().squeeze(1)
+        if len(ids):
+            rows = [outcome.float(), self.world.map_id.float(), *self.metrics.values()]
+            self.finished.append(torch.stack(rows, 1)[ids])
+            self.reset(ids)
+        return Step(self.observe(), reward, done, outcome)
 
-        rows = torch.stack([outcome, self.world.map_id, self.steps,
-                            *(getattr(self, key) for key in FLIGHT_KEYS), *self.returns.T,
-                            self.short_route], 1)
-        self.episodes.append(rows[done_ids])
-        final_obs = {k: v[done_ids] for k, v in obs.items()}
-        self.reset(done_ids)
-        fresh = self.observe(done_ids)
-        obs = {k: v.index_copy(0, done_ids, fresh[k]) for k, v in obs.items()}
-        return Step(obs, reward, terminated, done_ids, final_obs)
+    def _measure(self, move: Tensor, vel: Tensor, rot: Tensor, gap: Tensor, goal_m: Tensor,
+                 acc: Tensor, change: Tensor) -> None:
+        m, dt = self.metrics, self.task.dt_s
+        up = rot[:, 2, 2].clamp(-1, 1)
+        jerk = (acc - self.acc).norm(dim=1) / dt * (self.steps > 1)
+        m["steps"] += 1
+        m["path_m"] += move.norm(dim=1)
+        m["jerk_sq"] += jerk.square()
+        m["change"] += change
+        m["tilt_over_60_s"] += dt * (up < 0.5)
+        m["inverted_s"] += dt * (up < 0)
+        for key, value in (("top_speed_mps", vel.norm(dim=1)), ("max_tilt_deg", up.acos().rad2deg())):
+            m[key] = m[key].maximum(value)
+        for key, value in (("clearance_m", gap), ("closest_goal_m", goal_m)):
+            m[key] = m[key].minimum(value)
 
-    def _measure_motion(self, jerk: Tensor, speed: Tensor, vertical_speed: Tensor,
-                        up: Tensor, clearance: Tensor) -> None:
-        dt = self.task.dt_s
-        self.jerk_sq_sum = self.jerk_sq_sum + jerk.square()
-        samples = (self.motion_steps - 1).clamp_min(1)
-        self.jerk_rms_mps3 = (self.jerk_sq_sum / samples).sqrt()
-        self.jerk_peak_mps3 = torch.maximum(self.jerk_peak_mps3, jerk)
-        self.near_surface_s = self.near_surface_s + dt * (clearance < 0.45)
-        self.open_low_speed_s = self.open_low_speed_s + dt * ((clearance >= 1) & (speed < 0.5))
-        inverted = up <= INVERTED_UP
-        self.inverted_s = self.inverted_s + dt * inverted
-        # Only gravity and rotor forces act on the body in Isaac.
-        powered = inverted & (vertical_speed < 0) & (self.acc[:, 2] < -GRAVITY - 2)
-        self.powered_dive_s = self.powered_dive_s + dt * powered
-        self.peak_descent_mps = torch.maximum(self.peak_descent_mps, -vertical_speed)
-
-    def _clearance(self, boxes: Boxes, pos: Tensor, quat: Tensor) -> Tensor:
+    def _clearance(self, pos: Tensor, rot: Tensor) -> Tensor:
         """Distance [N, 3] from the surface of the body to the SURFACES, negative in contact."""
-        balls = pos[:, None] + torch.einsum("nij,pj->npi", quat_to_matrix(quat), self.balls)
-        return self.world.clearance(boxes, balls) - self.task.body_half_height_m
-
-    # ── Resuming ─────────────────────────────────────────────────────────────
-    def _tensors(self) -> dict[str, Tensor]:
-        """Everything an unfinished episode depends on, except the drones."""
-        own = ("goal", "acc", "frame", "steps", "last_action", "returns", "motion_steps",
-               "jerk_sq_sum", "short_route", *FLIGHT_KEYS)
-        seen = ("dist", "origin", "newest", "age")
-        return ({k: getattr(self, k) for k in own} | {k: getattr(self.observer, k) for k in seen}
-                | {"map_id": self.world.map_id, "time_s": self.world.time_s})
-
-    def state_dict(self) -> dict:
-        return {"tensors": self._tensors(), "drones": self.drones.state_dict(),
-                "rng": self.rng.get_state()}
-
-    def load_state_dict(self, saved: dict) -> None:
-        tensors = saved["tensors"]
-        for key, value in self._tensors().items():
-            if key in tensors:
-                value.copy_(tensors[key])
-            elif key in (*MOTION_KEYS, "jerk_sq_sum"):
-                value.fill_(torch.nan)  # these unfinished flights lack their earlier measurements
-            elif key in ("motion_steps", "short_route"):
-                value.zero_()
-            else:
-                raise KeyError(key)
-        self.drones.load_state_dict(saved["drones"])
-        self.rng.set_state(saved["rng"].cpu())
+        balls = pos[:, None] + torch.einsum("nij,pj->npi", rot, self.balls)
+        return self.world.clearance(self.world.boxes(), balls) - self.task.body_half_height_m

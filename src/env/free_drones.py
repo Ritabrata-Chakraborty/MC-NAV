@@ -1,10 +1,10 @@
-"""Rigid bodies integrated in torch, so tests can fly without Isaac. Never a source of results."""
+"""Rigid bodies integrated in torch on the GPU, for training. Isaac PhysX confirms the results."""
 
 import torch
 from torch import Tensor
 
 from config import TaskConfig
-from src.dnav.dnav_world import quat_multiply, quat_to_matrix
+from src.env.rotation import quat_multiply, quat_to_matrix
 from src.env.hummingbird import GRAVITY, INERTIA, MASS_KG, Hummingbird, RateHummingbird
 from src.env.isaac_drones import DT_S, heading_quat
 

@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw, ImageFont
 from torch import Tensor
 
 import config as Config
-from src.dnav.dnav_world import quat_to_matrix
+from src.env.rotation import quat_to_matrix
 from src.draw.topdown_gif import save_gif
 from src.env.cube_world import CubeWorld
 from src.env.hummingbird import ARM_M
@@ -161,9 +161,8 @@ def make_chase_gif(track: Track, out: Path, device: str, room: ObstacleMap | Non
     forward = torch.tensor(camera_directions(track.pos, track.goal, step_s), dtype=torch.float,
                            device=device)
     speed = np.r_[0, np.linalg.norm(np.diff(track.pos, axis=0), axis=1) / step_s]
-    name = "D-NAV" if track.method == "dnav" else track.method
     mode = "MC" if Config.METHODS[track.method].is_decomposed else "SC"
-    title = (f"{name} | Mode: {mode} | Iteration: {track.iteration} | "
+    title = (f"{track.method} | Mode: {mode} | Iteration: {track.iteration} | "
              f"Density: {room.config['density']:.1%}")
     result, color = RESULTS[track.outcome]
     ending = (f"Total time: {last * step_s:.1f} s | Result: {result}", color)

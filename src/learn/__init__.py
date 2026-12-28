@@ -1,1 +1,1 @@
-"""The learner, gradient combination and training."""
+"""PPO learner and training loop."""

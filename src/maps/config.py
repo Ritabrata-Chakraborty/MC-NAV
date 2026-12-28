@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class MapConfig:
-    """Block sizes default to those of the D-NAV Isaac maps (src/dnav/dnav_world.py)."""
+    """Block sizes default to those of the D-NAV Isaac maps."""
 
     # Inner size of the closed room; its solid walls, floor and ceiling stand outside it
     size_m: tuple[float, float, float] = (40.0, 40.0, 40.0)

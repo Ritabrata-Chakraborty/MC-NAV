@@ -5,7 +5,7 @@ import math
 import torch
 from torch import Tensor
 
-from src.dnav.dnav_world import quat_to_matrix
+from src.env.rotation import quat_to_matrix
 
 MASS_KG = 0.716
 ARM_M, ROTOR_KG = 0.17, 0.009
