@@ -54,15 +54,19 @@ def make_grid(task: TaskConfig, nearest: Tensor, farthest: Tensor, before: Tenso
                         NEAR_SCALE_M / (NEAR_SCALE_M + nearest)], 1)
 
 
+def goal_features(frame: Tensor, rel_goal: Tensor) -> Tensor:
+    """[N, 5] direction to the goal in the route frame, and its distance on two scales."""
+    distance = rel_goal.norm(dim=1, keepdim=True)
+    direction = torch.einsum("nij,nj->ni", frame, rel_goal / distance.clamp_min(1e-6))
+    return torch.cat([direction, distance.clamp_max(5) / 5, distance / 40], 1)
+
+
 def make_state(task: TaskConfig, frame: Tensor, rel_goal: Tensor, vel: Tensor, thrust_axis: Tensor,
                spin: Tensor, action: Tensor, time_left: Tensor) -> Tensor:
-    """[N, 22] in the route frame, each entry about 1 in size."""
-    distance = rel_goal.norm(dim=1, keepdim=True)
-    goal, vel, axis, spin = (torch.einsum("nij,nj->ni", frame, v)
-                             for v in (rel_goal / distance.clamp_min(1e-6), vel, thrust_axis, spin))
-    return torch.cat([goal, distance.clamp_max(5) / 5, distance / 40, vel / SPEED_SCALE_MPS,
-                      frame[:, :, 2], axis, spin / task.max_rates_rps[0], action,
-                      time_left[:, None]], 1)
+    """[N, 22] in the route frame, each entry about 1 in size. The goal features come first."""
+    vel, axis, spin = (torch.einsum("nij,nj->ni", frame, v) for v in (vel, thrust_axis, spin))
+    return torch.cat([goal_features(frame, rel_goal), vel / SPEED_SCALE_MPS, frame[:, :, 2], axis,
+                      spin / task.max_rates_rps[0], action, time_left[:, None]], 1)
 
 
 def make_command(task: TaskConfig, action: Tensor, frame: Tensor, rot: Tensor) -> Tensor:

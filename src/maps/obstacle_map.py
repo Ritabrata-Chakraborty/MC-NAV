@@ -2,7 +2,6 @@
 
 import json
 from dataclasses import asdict, dataclass, fields
-from itertools import product
 from pathlib import Path
 
 import numpy as np
@@ -42,22 +41,6 @@ class DynamicBlocks:
         grown = 0.5 - 0.5 * np.cos(angle)
         center = self.path_start + (self.path_end - self.path_start) * travelled[:, None]
         return center, self.size_min + (self.size_max - self.size_min) * grown[:, None]
-
-    def parts(self) -> tuple[np.ndarray, np.ndarray]:
-        """Owner block [P] and signs [P, 3] of the fixed-size boxes that draw every block.
-
-        Simulators cannot rescale a solid shape while running. Equal boxes of size_min that slide
-        apart along each changing axis form one exact cuboid up to twice that size.
-        """
-        signs = [list(product(*[(-1, 1) if a != b else (0,) for a, b in zip(low, high)]))
-                 for low, high in zip(self.size_min, self.size_max)]
-        owner = np.repeat(np.arange(len(self)), [len(s) for s in signs])
-        return owner, np.array([sign for s in signs for sign in s], dtype=float).reshape(-1, 3)
-
-    def part_centers(self, time_s: float, owner: np.ndarray, signs: np.ndarray) -> np.ndarray:
-        """Centers [P, 3] of the boxes from parts() at a given time."""
-        center, size = self.state(time_s)
-        return center[owner] + signs * ((size - self.size_min) / 2)[owner]
 
     def swept(self) -> tuple[np.ndarray, np.ndarray]:
         """Low and high corners [M, 3] of all the space each block ever uses."""

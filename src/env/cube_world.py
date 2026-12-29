@@ -8,6 +8,7 @@ from torch import Tensor
 from torch.nn import functional as F
 
 import config as Config
+from src.env import rays
 from src.maps.obstacle_map import ObstacleMap
 
 FAR_M = 1e6  # padding boxes sit here
@@ -22,7 +23,7 @@ def load_maps(split: str) -> tuple[list[int], list[ObstacleMap]]:
     missing = [str(p) for p in paths if not p.exists()]
     if missing:
         raise FileNotFoundError(f"{len(missing)} maps missing, e.g. {missing[0]}; "
-                                f"run python -m src.env.make_maps --split {split}")
+                                f"run python -m src.maps.make_maps {split}")
     return [level for level, _ in names], [ObstacleMap.load(p) for p in paths]
 
 
@@ -30,8 +31,7 @@ class CubeWorld:
     """Every drone flies alone in its own copy of a map, at its own time."""
 
     def __init__(self, maps: list[ObstacleMap], num_envs: int, device: str) -> None:
-        from src.env import rays  # Isaac has to start first
-        self.maps, self.device, self.rays = maps, device, rays
+        self.maps, self.device = maps, device
         if any((m.size_m != maps[0].size_m).any() for m in maps):
             raise ValueError("all maps must have the same room size")
         self.size_m = self._tensor(maps[0].size_m)
@@ -92,7 +92,7 @@ class CubeWorld:
 
     def clearance(self, boxes: Boxes, pos: Tensor) -> Tensor:
         """Distance [N, 3] from the closest of the points [N, P, 3] to each of the SURFACES."""
-        gap, count = self.rays.box_gaps(pos, *boxes), self.static_center.shape[1]
+        gap, count = rays.box_gaps(pos, *boxes), self.static_center.shape[1]
         room = torch.cat([self.size_m[:2] / 2 - pos[..., :2].abs(), pos[..., 2:],
                           self.size_m[2] - pos[..., 2:]], -1).amin(1)
         # The padding keeps maps without static or without moving blocks valid.
@@ -101,6 +101,6 @@ class CubeWorld:
 
     def scan(self, boxes: Boxes, pos: Tensor, direction: Tensor, reach_m: float) -> Tensor:
         """Lidar distance [N, R] from pos [N, 3] along direction [N, R, 3], inf beyond reach_m."""
-        block, _ = self.rays.trace(pos, direction, *boxes, reach_m)
+        block, _ = rays.trace(pos, direction, *boxes, reach_m)
         hit = torch.minimum(self.room_hit(pos, direction), block)
         return torch.where(hit <= reach_m, hit, math.inf)

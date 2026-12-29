@@ -1,44 +1,50 @@
-"""Rigid bodies integrated in torch on the GPU, for training. Isaac PhysX confirms the results."""
+"""Batched quadrotors as rigid bodies, integrated in torch on the GPU."""
 
 import torch
 from torch import Tensor
 
 from config import TaskConfig
+from src.env.hummingbird import GRAVITY, INERTIA, MASS_KG, Hummingbird
 from src.env.rotation import quat_multiply, quat_to_matrix
-from src.env.hummingbird import GRAVITY, INERTIA, MASS_KG, Hummingbird, RateHummingbird
-from src.env.isaac_drones import DT_S, heading_quat
+
+State = tuple[Tensor, Tensor, Tensor, Tensor]  # position, quaternion wxyz, velocity, spin (world)
 
 
-class FreeDrones:
-    """Same interface as IsaacDrones; about 1 cm from PhysX after one second of flight."""
+def heading_quat(start: Tensor, goal: Tensor) -> Tensor:
+    """Level attitude [N, 4] (wxyz) facing goal."""
+    yaw = torch.atan2(goal[:, 1] - start[:, 1], goal[:, 0] - start[:, 0]) / 2
+    zero = torch.zeros_like(yaw)
+    return torch.stack([yaw.cos(), zero, zero, yaw.sin()], -1)
 
-    def __init__(self, count: int, device: str) -> None:
-        self.model = Hummingbird(count, device)
-        self.physics_steps, self.step_s = 1, DT_S
+
+class Drones:
+    """About 1 cm from Isaac Sim's PhysX after one second of flight (checked in iteration 3)."""
+
+    def __init__(self, count: int, task: TaskConfig, device: str) -> None:
+        self.physics_steps, self.step_s = task.physics_steps, task.dt_s / task.physics_steps
+        self.rotors = Hummingbird(count, device, self.step_s)
         self.inertia = torch.tensor(INERTIA, device=device)
         self.gravity = torch.tensor([0, 0, -GRAVITY], device=device)
         zero = torch.zeros(count, 3, device=device)
-        self.state = (zero, heading_quat(zero, zero), zero, zero)
-
-    def configure(self, task: TaskConfig) -> None:
-        self.physics_steps, self.step_s = task.physics_steps, task.dt_s / task.physics_steps
-        self.model = RateHummingbird(len(self.state[0]), self.state[0].device, self.step_s)
+        self.state: State = (zero, heading_quat(zero, zero), zero, zero)
 
     def place(self, start: Tensor, goal: Tensor, ids: Tensor) -> None:
+        """Put drones ids at rest at start, facing goal."""
         self.state = tuple(x.clone() for x in self.state)
         zero = torch.zeros_like(start)
         for value, new in zip(self.state, (start, heading_quat(start, goal), zero, zero)):
             value[ids] = new
-        self.model.reset(ids)
+        self.rotors.reset(ids)
 
     def step(self, command: Tensor) -> None:
+        """Advance one control step under [share of full thrust, body rates]."""
         for _ in range(self.physics_steps):
             self._step_physics(command)
 
     def _step_physics(self, command: Tensor) -> None:
         dt = self.step_s
         pos, quat, vel, spin = self.state
-        force, torque = self.model.step(quat, vel, spin, command)
+        force, torque = self.rotors.step(quat, spin, command)
         rot = quat_to_matrix(quat)
         rate, moment = (torch.einsum("nji,nj->ni", rot, x) for x in (spin, torque))
         rate = rate + dt * (moment - torch.linalg.cross(rate, self.inertia * rate)) / self.inertia
@@ -51,8 +57,8 @@ class FreeDrones:
         self.state = (pos + dt * vel, quat / quat.norm(dim=1, keepdim=True), vel, spin)
 
     def state_dict(self) -> dict[str, Tensor]:
-        return {"state": torch.cat(self.state, 1), "throttle": self.model.throttle}
+        return {"state": torch.cat(self.state, 1), "throttle": self.rotors.throttle}
 
     def load_state_dict(self, saved: dict[str, Tensor]) -> None:
-        self.state = tuple(saved["state"].split([3, 4, 3, 3], 1))
-        self.model.throttle[:] = saved["throttle"]
+        self.state = tuple(x.clone() for x in saved["state"].split([3, 4, 3, 3], 1))
+        self.rotors.throttle[:] = saved["throttle"]

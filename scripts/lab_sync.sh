@@ -1,42 +1,38 @@
 #!/usr/bin/env bash
-# Sync lab files. Usage: scripts/lab_sync.sh push|pull|agile|light|watch
-# light copies GIFs, plots, logs and evaluations but no checkpoints; watch does so every minute.
+# Sync with the lab. Usage: LAB_HOST=user@host LAB_DIR=path scripts/lab_sync.sh push|pull|watch
+# push   code to the lab; deletes nothing there
+# pull   results with checkpoints, but without the large last.pt that only serves to resume
+# watch  pull and redraw the plots every 5 minutes
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOST="${LAB_HOST:?set LAB_HOST=user@host}"
-REMOTE="${LAB_DIR:-mc-nav}"
+REMOTE="${LAB_DIR:?set LAB_DIR to the lab copy}"
+EVERY_S="${EVERY_S:-300}"
+SSH='ssh -o ConnectTimeout=10 -o BatchMode=yes'
 
-agile() {
-    mkdir -p "$ROOT/results/agile"
-    rsync -az --info=stats1 --prune-empty-dirs --exclude frames --exclude tmp.pt --exclude '*.tmp' \
-        -e 'ssh -o ConnectTimeout=10 -o BatchMode=yes' "$@" \
-        "$HOST:$REMOTE/results/agile/" "$ROOT/results/agile/"
-}
-
-light() {
-    agile --include '*/' --include '*.gif' --include '*.png' --include '*.json' \
-        --include '*.jsonl' --include '*.log' --exclude '*'
+pull() {
+    rsync -az --exclude last.pt --exclude tmp.pt -e "$SSH" "$HOST:$REMOTE/results/" "$ROOT/results/"
 }
 
 case "${1:-}" in
     push)
-        ssh "$HOST" "mkdir -p '$REMOTE/results'"
-        rsync -az --info=stats1 --exclude .git --exclude external --exclude papers \
-            --exclude results --exclude /maps --exclude .cache --exclude .ruff_cache \
-            --exclude __pycache__ "$ROOT/" "$HOST:$REMOTE/" ;;
-    pull)
-        agile
-        # Maps are made on the lab, so they only travel this way.
-        ssh "$HOST" "mkdir -p '$REMOTE/maps'"
-        rsync -az --info=stats1 "$HOST:$REMOTE/maps/" "$ROOT/maps/" ;;
-    agile) agile ;;
-    light) light ;;
+        shopt -s nullglob  # notes at the root go along if there are any
+        rsync -az --info=stats1 -e "$SSH" --exclude __pycache__ \
+            "$ROOT"/{config.py,requirements.txt,scripts,src} "$ROOT"/*.md \
+            "$HOST:$REMOTE/" ;;
+    pull) pull ;;
     watch)
+        cd "$ROOT"
         while true; do
-            light && echo "$(date +%T) synced" || echo "$(date +%T) lab unreachable, retrying"
-            sleep 60
+            if pull; then
+                python3 -m src.draw.plot && echo "$(date +%T) plots updated" \
+                    || echo "$(date +%T) plotting failed"
+            else
+                echo "$(date +%T) lab unreachable, retrying"
+            fi
+            sleep "$EVERY_S"
         done ;;
-    *) echo "Usage: $0 push|pull|agile|light|watch" >&2; exit 2 ;;
+    *) echo "Usage: $0 push|pull|watch" >&2; exit 2 ;;
 esac
-ssh "$HOST" "df -h --output=avail,pcent / | tail -1" | sed 's/^/[lab_sync] lab disk free, used: /'
+$SSH "$HOST" "df -h --output=avail,pcent / | tail -1" | sed 's/^/[lab_sync] lab disk free, used: /'

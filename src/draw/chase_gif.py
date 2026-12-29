@@ -1,7 +1,7 @@
 """Draw a recorded flight as a GIF from a camera just behind the UAV, by ray casting the map.
 
 Dark gray: blocks on the floor. Light gray: floating. Teal: moving. Orange: resizing. Purple: both.
-Yellow ring: goal. Tracks come from src/tests/evaluate.py. Every GIF plays in real time.
+Yellow ring: goal. Tracks come from src/learn/evaluate.py. Every GIF plays in real time.
 """
 
 import argparse
@@ -15,10 +15,10 @@ from PIL import Image, ImageDraw, ImageFont
 from torch import Tensor
 
 import config as Config
-from src.env.rotation import quat_to_matrix
-from src.draw.topdown_gif import save_gif
+from src.env import rays
 from src.env.cube_world import CubeWorld
 from src.env.hummingbird import ARM_M
+from src.env.rotation import quat_to_matrix
 from src.maps import style
 from src.maps.obstacle_map import ObstacleMap
 
@@ -50,7 +50,7 @@ class Track:
     throttle: np.ndarray  # [T], mean rotor speed as a share of the maximum
     outcome: int  # nav_env codes; 0 is a timeout
     method: str
-    iteration: int
+    update: int
     step_s: float = Config.TaskConfig.dt_s
 
     def save(self, path: Path) -> None:
@@ -62,7 +62,7 @@ class Track:
         with np.load(path) as data:
             return cls(str(data["map_name"]), float(data["begin_s"]), data["pos"], data["quat"],
                        data["goal"], data["throttle"], int(data["outcome"]), str(data["method"]),
-                       int(data["iteration"]), float(data["step_s"]))
+                       int(data["update"]), float(data["step_s"]))
 
 
 def camera_directions(pos: np.ndarray, goal: np.ndarray, step_s: float) -> np.ndarray:
@@ -119,7 +119,7 @@ class ChaseView:
         color = torch.where(point[..., 2:] < 1e-3, floor, wall)
         color = color * torch.where(is_line, 0.75, 1.0)[..., None]
         if len(kept):
-            near, box = self.world.rays.trace(eye, direction, center, half)
+            near, box = rays.trace(eye, direction, center, half)
             point = eye[:, None] + direction * near.clamp_max(1e3)[..., None]
             face = ((point - center[0, box]).abs() / half[0, box]).argmax(-1)
             light = torch.tensor([0.75, 0.9, 1.1], device=self.device)[face]
@@ -150,6 +150,17 @@ class ChaseView:
         return torch.stack([SIZE[0] / 2 + x * scale, SIZE[1] / 2 - y * scale, z], 1).tolist()
 
 
+def save_gif(images: list[Image.Image], out: Path, fps: float, hold_s: float) -> None:
+    """Write a looping GIF; the last image stays for hold_s more."""
+    # Octree keeps rare colors; median cut merges the small red drone into others.
+    frames = [image.quantize(256, Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
+              for image in images]
+    durations = [round(1000 / fps)] * len(frames)
+    durations[-1] += round(1000 * hold_s)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    frames[0].save(out, save_all=True, append_images=frames[1:], loop=0, duration=durations)
+
+
 @torch.no_grad()
 def make_chase_gif(track: Track, out: Path, device: str, room: ObstacleMap | None = None) -> int:
     """Write the GIF in real time; return the frame count."""
@@ -161,8 +172,7 @@ def make_chase_gif(track: Track, out: Path, device: str, room: ObstacleMap | Non
     forward = torch.tensor(camera_directions(track.pos, track.goal, step_s), dtype=torch.float,
                            device=device)
     speed = np.r_[0, np.linalg.norm(np.diff(track.pos, axis=0), axis=1) / step_s]
-    mode = "MC" if Config.METHODS[track.method].is_decomposed else "SC"
-    title = (f"{track.method} | Mode: {mode} | Iteration: {track.iteration} | "
+    title = (f"{track.method} | Update: {track.update} | "
              f"Density: {room.config['density']:.1%}")
     result, color = RESULTS[track.outcome]
     ending = (f"Total time: {last * step_s:.1f} s | Result: {result}", color)

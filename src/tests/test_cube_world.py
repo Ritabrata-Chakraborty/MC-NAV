@@ -7,6 +7,7 @@ import pytest
 import torch
 
 import config as Config
+from src.env import rays as rays_lib
 from src.env.cube_world import CubeWorld
 from src.maps.config import MapConfig
 from src.maps.generate import generate_map
@@ -81,10 +82,10 @@ def test_stopping_at_the_nearest_box_changes_nothing(world):
     rays = sphere_rays(200, "cpu").expand(24, -1, 3)
     center, half = world.boxes()
     every = torch.zeros(center.shape[:2])  # no box is known to be far, so none is skipped
-    slow, _ = world.rays.trace(pos, rays, center, half, gap=every)
-    fast, _ = world.rays.trace(pos, rays, center, half)
+    slow, _ = rays_lib.trace(pos, rays, center, half, gap=every)
+    fast, _ = rays_lib.trace(pos, rays, center, half)
     assert torch.equal(slow, fast)
-    short, _ = world.rays.trace(pos, rays, center, half, reach_m=5.0)
+    short, _ = rays_lib.trace(pos, rays, center, half, reach_m=5.0)
     assert torch.equal(short[slow <= 5], slow[slow <= 5]) and (short[slow > 5] > 5).all()
 
 

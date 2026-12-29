@@ -63,7 +63,7 @@ def test_gif_and_track_round_trip(room, track, tmp_path):
     track.save(tmp_path / "a.npz")
     again = Track.load(tmp_path / "a.npz")
     np.testing.assert_array_equal(again.pos, track.pos)
-    assert (again.map_name, again.method, again.iteration) == ("small", "mc_sum", 250)
+    assert (again.map_name, again.method, again.update) == ("small", "mc_sum", 250)
     assert make_chase_gif(again, tmp_path / "a.gif", "cpu", room) == 11
     with Image.open(tmp_path / "a.gif") as gif:
         assert gif.n_frames == 11 and gif.size == SIZE
@@ -82,7 +82,7 @@ def test_long_flights_play_in_real_time(room, track, tmp_path, monkeypatch, step
 
 
 @pytest.mark.parametrize("line", [
-    "mc_norm_gamma | Mode: MC | Iteration: 10000 | Density: 3.6%",
+    "mc_pcgrad | Update: 10000 | Density: 3.6%",
     "T: 75.0 s | Throttle: 100% | Speed: 10.0 m/s | Goal: 40.0 m"])
 def test_header_lines_fit(line):
     assert ImageFont.load_default(13).getlength(line) < SIZE[0] - 10

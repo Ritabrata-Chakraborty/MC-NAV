@@ -1,5 +1,6 @@
-"""The iteration 3 observation, command, episode logic and learner, on the CPU."""
+"""Observation, command, episodes and reward, on the CPU."""
 
+import copy
 from dataclasses import replace
 
 import pytest
@@ -8,12 +9,9 @@ import torch
 import config as Config
 from src.env import observation as obs_lib
 from src.env.cube_world import CubeWorld
-from src.env.free_drones import FreeDrones
 from src.env.hummingbird import HOVER_FRACTION
-from src.env.nav_env import FLYING, GOAL, HIT, TIMEOUT, NavEnv
+from src.env.nav_env import FLYING, GOAL, HIT, TIMEOUT, NavEnv, flight_table
 from src.env.rotation import quat_to_matrix
-from src.learn.ppo import PPO, collect, compute_gae
-from src.learn.train import Curriculum, override
 from src.maps.config import MapConfig
 from src.maps.generate import generate_map
 
@@ -26,7 +24,7 @@ def room():
 
 
 def make_env(room, count: int = 4, task: Config.TaskConfig = TASK) -> NavEnv:
-    env = NavEnv(CubeWorld([room], count, "cpu"), FreeDrones(count, "cpu"), task, 0)
+    env = NavEnv(CubeWorld([room], count, "cpu"), task, 0)
     env.reset(env.ids)
     env.observe()
     return env
@@ -64,7 +62,8 @@ def test_command_turns_the_thrust_axis_the_same_way_for_every_yaw():
     wanted = torch.einsum("nji,nj->ni", frame, spin.expand(count, 4)[:, 1:]) * 10
     axis = rot[:, :, 2]
     got = torch.einsum("nij,nj->ni", rot, command[:, 1:])
-    assert torch.allclose(torch.linalg.cross(got, axis), torch.linalg.cross(wanted, axis), atol=1e-5)
+    turns = [torch.linalg.cross(rate, axis) for rate in (got, wanted)]
+    assert torch.allclose(*turns, atol=1e-5)
     extremes = obs_lib.make_command(TASK, torch.tensor([[-1.0, 1, 1, 1], [1, -1, -1, -1]]),
                                     frame[:2], rot[:2])
     assert torch.allclose(extremes[:, 0], torch.tensor([0.0, 1.0]), atol=1e-6)
@@ -118,52 +117,67 @@ def test_progress_sums_to_the_distance_flown(room):
     assert torch.allclose(total, TASK.progress * (before - env.goal_m), atol=1e-3)
 
 
-def test_fast_approach_and_late_braking_cost_reward(room):
-    task = replace(TASK, paid_speed_mps=5.0, closing_cost=1.0)
-    env = make_env(room, 2, task)
-    env.goal_m[:], env.gap_m[:] = 10.0, torch.tensor([1.1, 5.0])
-    flying, still = torch.full((2,), FLYING), torch.zeros(2, 4)
-    reward = env._reward(torch.tensor([9.8, 9.95]), torch.tensor([0.9, 4.8]), flying, still,
-                         torch.zeros(2))
-    assert torch.allclose(reward[:, 0], torch.tensor([0.1, 0.05]), atol=1e-5)
-    assert reward[0, 1] < -0.05  # 10 m/s at 0.9 m from a surface, where 4.2 m/s can still stop
-    assert reward[1, 1] == pytest.approx(-0.02 * (10 - 96**0.5), abs=1e-3)
+def test_reward_pays_no_extra_speed_and_weights_scale_their_channel(room):
+    env = make_env(room, 2)
+    env.goal_m[:] = 10.0
+    flying, action = torch.full((2,), FLYING), torch.ones(2, 4)
+    change, gap = torch.ones(2), torch.tensor([0.3, 5.0])
+    goal_m = torch.tensor([9.8, 9.95])  # 10 and 2.5 m/s
+    plain = env._reward(goal_m, gap, flying, action, change)
+    assert torch.allclose(plain[:, 0], torch.tensor([0.12, 0.05]), atol=1e-5)
+    assert plain[0, 1] < 0 and plain[1, 1] == 0
+    assert torch.allclose(plain[:, 2], torch.full((2,), -(0.1 + 3 * 0.01)))
+    env.task = replace(TASK, safety_weight=2.0, effort_weight=3.0)
+    weighted = env._reward(goal_m, gap, flying, action, change)
+    assert torch.allclose(weighted, plain * torch.tensor([1.0, 2.0, 3.0]))
 
 
-def test_gae_stops_at_the_end_of_an_episode():
-    reward, value = torch.ones(3, 1, 1), torch.zeros(3, 1, 1)
-    done = torch.tensor([[False], [True], [False]])
-    advantage, _ = compute_gae(reward, value, torch.full((1, 1), 10.0), done, 0.5, 1.0)
-    assert advantage.flatten().tolist() == [1.5, 1.0, 6.0]
+def test_flight_measures(room):
+    env = make_env(room, 2)
+    env.frame[:] = torch.eye(3)
+    zero, identity = torch.zeros(2, 3), torch.eye(3).expand(2, 3, 3)
+    tilted = identity.clone()
+    angle = torch.tensor(0.5)
+    tilted[1] = torch.tensor([[angle.cos(), 0, angle.sin()], [0, 1, 0],
+                              [-angle.sin(), 0, angle.cos()]])  # leans along the route
+    for acc in (1.0, 2.0):  # the first step has no jerk, because there is nothing before it
+        now = torch.full((2, 3), acc)
+        env._measure(zero, zero, tilted, torch.ones(2), torch.ones(2), now, torch.zeros(2))
+        env.acc = now
+    ended = torch.stack([torch.ones(2), torch.zeros(2), *env.metrics.values()], 1)
+    flights = flight_table(ended, TASK.dt_s)
+    assert flights["jerk_rms_mps3"][0] == pytest.approx((3**0.5 / 0.02) / 2**0.5, rel=1e-4)
+    assert flights["max_pitch_deg"][1] == pytest.approx(28.65, abs=0.05)
+    assert flights["max_roll_deg"][1] == pytest.approx(0, abs=0.05)
+    assert flights["max_tilt_deg"][1] == pytest.approx(28.65, abs=0.05)
 
 
-@pytest.mark.parametrize("method", Config.METHODS)
-def test_update_changes_actor_and_critics(room, method):
-    torch.manual_seed(0)
-    ppo = replace(Config.PPOConfig(), num_envs=4, rollout_steps=8, minibatches=2, epochs=2)
-    env = make_env(room)
-    learner = PPO(TASK, Config.METHODS[method], ppo, "cpu")
-    old = [p.clone() for p in learner.parameters()]
-    rollout, last = collect(env, learner, env.observe())
-    stats = learner.update(rollout, last)
-    assert all(map(lambda x: x == x, stats.values()))
-    assert all((a != b).any() for a, b in zip(old, learner.parameters()))
-    assert len(learner.critics) == (3 if method == "mc_sum" else 1)
+def test_roll_and_pitch_never_exceed_the_tilt_of_an_upright_drone(room):
+    env = make_env(room, 64)
+    rot = quat_to_matrix(random_quat(64))
+    still = torch.zeros(64, 3)
+    env._measure(still, still, rot, torch.ones(64), torch.ones(64), still, torch.zeros(64))
+    tilt, roll, pitch = (env.metrics[f"max_{k}_deg"] for k in ("tilt", "roll", "pitch"))
+    is_upright = tilt < 90
+    assert 10 < is_upright.sum() < 60 and max(roll.max(), pitch.max()) <= 90
+    assert (torch.maximum(roll, pitch)[is_upright] <= tilt[is_upright] + 0.01).all()
 
 
-def test_curriculum_opens_a_level_only_on_success():
-    curriculum = Curriculum(list(range(10)), 9, "cpu")
-    top = curriculum.top
-    rows = torch.zeros(600, 12)
-    rows[:, 1] = top
-    curriculum.record(rows)
-    assert curriculum.top == top
-    rows[:, 0] = GOAL
-    curriculum.record(rows)
-    assert curriculum.top == top + 1 and (curriculum.odds() > 0).sum() == top + 2
+def test_training_starts_with_a_full_lidar_history(room):
+    env = NavEnv(CubeWorld([room], 16, "cpu"), TASK, 0)
+    obs = env.start()
+    assert env.steps.max() > 0 and torch.equal(obs["grid"][:, 0], obs["grid"][:, 2])
 
 
-def test_override_rejects_unknown_settings():
-    assert override("ppo", Config.PPOConfig(), ["ppo.gamma=0.995"]).gamma == 0.995
-    with pytest.raises(ValueError):
-        override("task", TASK, ["task.nothing=1"])
+def test_a_saved_environment_continues_the_same_way(room):
+    env = NavEnv(CubeWorld([room], 6, "cpu"), TASK, 0)
+    env.start()
+    for _ in range(3):
+        env.step(torch.full((6, 4), 0.1))
+    saved = copy.deepcopy(env.state_dict())
+    other = NavEnv(CubeWorld([room], 6, "cpu"), TASK, 5)
+    other.load_state_dict(saved)
+    for action in (-1.0, 0.3, -1.0, 1.0):
+        a, b = (e.step(torch.full((6, 4), action)) for e in (env, other))
+        assert torch.equal(a.reward, b.reward) and torch.equal(a.obs["grid"], b.obs["grid"])
+        assert torch.equal(a.obs["state"], b.obs["state"])

@@ -1,7 +1,4 @@
-"""Ray casting and box distances as Warp kernels, on the GPU or the CPU.
-
-Import this only after Isaac Sim has started, because Isaac brings its own Warp.
-"""
+"""Ray casting and box distances as Warp kernels, on the GPU or the CPU."""
 
 import math
 from contextlib import AbstractContextManager, nullcontext

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class MapConfig:
-    """Block sizes default to those of the D-NAV Isaac maps."""
+    """Block sizes default to those of the D-NAV maps."""
 
     # Inner size of the closed room; its solid walls, floor and ceiling stand outside it
     size_m: tuple[float, float, float] = (40.0, 40.0, 40.0)
@@ -45,7 +45,7 @@ class MapConfig:
         if min(self.kind_odds) < 0 or sum(self.kind_odds) <= 0:
             raise ValueError("kind_odds must be non-negative with a positive sum")
         if self.shrink[0] < 0.5 or self.shrink[1] > 1:
-            raise ValueError("shrink must stay in [0.5, 1]; Gazebo cannot draw a larger change")
+            raise ValueError("shrink must stay in [0.5, 1]")
         if self.num_points < 2 or self.clearance_m < 0 or self.zone_m <= 0:
             raise ValueError("need num_points >= 2, clearance_m >= 0 and zone_m > 0")
         longest = max(self.pillar_length_m[1], self.slab_length_m, self.rod_length_m)

@@ -1,39 +1,53 @@
-# MC-NAV Agile Flight
+# MC-NAV
 
-This branch runs the version 2 pilots for quadrotor navigation among
-static and moving obstacles. The policy commands collective thrust and body
-rates at 50 Hz. The pilot measures arrival, collision, timeout, translational
-jerk, clearance and powered 180° descents with recovery.
+When are multiple critics useful for teaching a quadrotor to fly through static and moving obstacles,
+and can a single critic do the same with other discounts and reward weights?
 
-- [Agile Flight Plan](docs/AGILE_FLIGHT_PLAN.md)
-- [Reward and Episode Semantics](docs/REWARD_DESIGN.md)
-- [Pilot Runbook](docs/RUN_PROMPT.md)
-- [Current Handoff](HANDOFF.md)
+The policy sees a lidar image and commands thrust and body rates at 50 Hz. Training runs in a batched
+GPU simulator written in PyTorch and Warp. This is work in progress: results rest on two training
+seeds and development maps, and nothing here has been tested on a real drone.
 
-## Run the Pilot
+[Project page with flights and results](https://ritabrata-chakraborty.github.io/MC-NAV/)
 
-Run Isaac Sim training and evaluation in Docker on the lab machine. Use the
-existing `jackal-sim:jazzy-isaac6` image with GPU access.
+## Methods
+
+All methods share the actor, the reward terms and the learner settings. Only the critics differ.
+
+| Name | Critics |
+|---|---|
+| `single` | One critic on the total reward |
+| `total_3` | Three critics, all on the total reward, averaged |
+| `mc_sum` | One critic each for goal, safety and effort |
+| `mc_gamma` | As `mc_sum`, with a discount for each critic |
+| `mc_norm` | As `mc_sum`, with adaptive channel weights |
+| `mc_pcgrad` | As `mc_sum`, with conflicting policy gradients projected |
+
+## Layout
+
+- `config.py`: task, reward, learner, methods, maps and density schedule
+- `maps/`, `src/maps/`: obstacle maps and their generator
+- `src/env/`: simulator, lidar, observations, reward and flight measures
+- `src/learn/`: PPO learner, critics, hindsight add-on, training and evaluation
+- `src/study/`: the stages of the study and its decision rules
+- `src/draw/`: plots and flight GIFs
+- `scripts/`: Docker, run queue and file sync
+
+## Run
+
+Python runs from the repository root, with the packages of `requirements.txt` and an NVIDIA GPU.
+`scripts/docker_run.sh CMD` runs a command in a container; set `IMAGE` to one with PyTorch and Warp.
 
 ```bash
-STOP=1000 scripts/run_group.sh mc_sum 0
-STOP=1000 RESULTS=results/agile/single scripts/run_group.sh single 0
-STOP=1000 SHORT_ROUTE_SHARE=0.25 scripts/run_group.sh mc_sum 0
-scripts/docker_run.sh python -m pytest -q -p no:cacheprovider src/tests
+python -m pytest -q src/tests
+python -m src.study.stages no_her --list     # the runs of the study
+scripts/queue.sh no_her                      # run or continue them in Docker
+python -m src.learn.evaluate results/no_her/confirm/fast/mc_gamma_s100 --gifs 3
+python -m src.draw.plot                      # plots of all finished runs
 ```
 
-To follow the pilot from the laptop, set `LAB_HOST` and `LAB_DIR` for the lab
-project and run `scripts/lab_sync.sh agile`. The dashboard, logs, checkpoints
-and paired figures are pulled under `results/agile/`. The local
-`results/iteration1/` folder holds the full iteration 1 result tree for comparison.
+## Earlier work
 
-## Iteration 1 Archive
-
-The first benchmark code and browsable training and development results are
-on [main](https://github.com/Ritabrata-Chakraborty/MC-NAV/tree/main).
-Download the legacy checkpoints, tracks, GIFs and full artifact tree from
-the [Iteration 1 Results release](https://github.com/Ritabrata-Chakraborty/MC-NAV/releases/tag/iteration-1-results).
-
-The older *Multi-Critic Off-Policy Reinforcement Learning for Quadrotor Velocity
-Control in Unknown Indoor Environments* code is at the
-[`tai2026` tag](https://github.com/Ritabrata-Chakraborty/MC-NAV/tree/tai2026).
+- [Iteration 1](https://github.com/Ritabrata-Chakraborty/MC-NAV/tree/main), with its
+  [results](https://github.com/Ritabrata-Chakraborty/MC-NAV/releases/tag/iteration-1-results)
+- [Iteration 2](https://github.com/Ritabrata-Chakraborty/MC-NAV/tree/temp)
+- [Earlier velocity-control code](https://github.com/Ritabrata-Chakraborty/MC-NAV/tree/tai2026)
