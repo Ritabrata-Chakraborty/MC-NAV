@@ -1,4 +1,4 @@
-# Python packages. On the lab, Isaac Sim's Python has numpy, scipy, torch and warp; the rest is in .cache/py.
+# Install PyTorch for your CUDA version first.
 numpy
 scipy
 torch
