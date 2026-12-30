@@ -10,9 +10,6 @@
   <a href="https://drive.google.com/file/d/1xkp36tXab7AsivJLBljpXlX7n_Aoz0Eg/view?usp=drive_link"><img src="https://img.shields.io/badge/Paper-PDF-B31B1B?logo=googledrive&logoColor=white" alt="Paper"></a>
   <a href="https://drive.google.com/file/d/1vKdGuoGQyZHCY1pluNR9ND1obW3V9BtE/view?usp=drive_link"><img src="https://img.shields.io/badge/Supplement-PDF-6A4C93?logo=googledrive&logoColor=white" alt="Supplement"></a>
   <img src="https://img.shields.io/badge/IEEE%20TAI-Submitted-00629B?logo=ieee&logoColor=white" alt="Submitted to IEEE TAI">
-  <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+">
-  <img src="https://img.shields.io/badge/PyTorch-CUDA-EE4C2C?logo=pytorch&logoColor=white" alt="PyTorch">
-  <img src="https://img.shields.io/badge/NVIDIA-Warp-76B900?logo=nvidia&logoColor=white" alt="NVIDIA Warp">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial%20Research-555555" alt="License: non-commercial research"></a>
 </p>
 
