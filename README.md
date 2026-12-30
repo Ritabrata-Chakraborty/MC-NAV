@@ -4,8 +4,8 @@ When are multiple critics useful for teaching a quadrotor to fly through static 
 and can a single critic do the same with other discounts and reward weights?
 
 The policy sees a lidar image and commands thrust and body rates at 50 Hz. Training runs in a batched
-GPU simulator written in PyTorch and Warp. This is work in progress: results rest on two training
-seeds and development maps, and nothing here has been tested on a real drone.
+GPU simulator written in PyTorch and Warp. This is work in progress, in simulation only: nothing here
+has been tested on a real drone.
 
 [Project page with flights and results](https://ritabrata-chakraborty.github.io/MC-NAV/)
 
@@ -47,7 +47,5 @@ python -m src.draw.plot                      # plots of all finished runs
 
 ## Earlier work
 
-- [Iteration 1](https://github.com/Ritabrata-Chakraborty/MC-NAV/tree/main), with its
-  [results](https://github.com/Ritabrata-Chakraborty/MC-NAV/releases/tag/iteration-1-results)
-- [Iteration 2](https://github.com/Ritabrata-Chakraborty/MC-NAV/tree/temp)
+- [Iteration 1](https://github.com/Ritabrata-Chakraborty/MC-NAV/tree/iteration-1-results)
 - [Earlier velocity-control code](https://github.com/Ritabrata-Chakraborty/MC-NAV/tree/tai2026)

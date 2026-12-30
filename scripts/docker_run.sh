@@ -31,7 +31,8 @@ done
 version="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1)"
 shopt -s nullglob
 for lib in "$LIB"/*.so."$version" "$LIB"/libnvidia-*.so.[0-9]* \
-           "$LIB"/lib{cuda,GLX_nvidia,EGL_nvidia,GLESv1_CM_nvidia,GLESv2_nvidia,nvcuvid,nvoptix}.so.[0-9]; do
+           "$LIB"/lib{cuda,GLX_nvidia,EGL_nvidia,GLESv1_CM_nvidia,GLESv2_nvidia}.so.[0-9] \
+           "$LIB"/lib{nvcuvid,nvoptix}.so.[0-9]; do
     [[ " ${gpu_args[*]} " == *" $lib:$lib:ro "* ]] || gpu_args+=(-v "$lib:$lib:ro")
 done
 [[ -e /usr/bin/nvidia-smi ]] && gpu_args+=(-v /usr/bin/nvidia-smi:/usr/bin/nvidia-smi:ro)
