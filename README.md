@@ -7,6 +7,7 @@
 
 <p align="center">
   <a href="https://ritabrata-chakraborty.github.io/MC-NAV/"><img src="https://img.shields.io/badge/Project-Page-0F6B5C?logo=googlechrome&logoColor=white" alt="Project page"></a>
+  <img src="https://img.shields.io/badge/IEEE%20TAI-Submitted-00629B?logo=ieee&logoColor=white" alt="Submitted to IEEE TAI">
   <img src="https://img.shields.io/badge/Results-On%20Request-B31B1B" alt="Results on request">
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/PyTorch-CUDA-EE4C2C?logo=pytorch&logoColor=white" alt="PyTorch">
@@ -119,7 +120,7 @@ All flights are simulated, without air drag, motor noise or sensor delay. Nothin
   title  = {{MC-NAV}: When Do Multiple Critics Help Quadrotor Navigation?},
   author = {Chakraborty, Ritabrata},
   year   = {2026},
-  note   = {Work in progress}
+  note   = {Submitted to IEEE Transactions on Artificial Intelligence}
 }
 ```
 
