@@ -18,7 +18,7 @@ def heading_quat(start: Tensor, goal: Tensor) -> Tensor:
 
 
 class Drones:
-    """About 1 cm from Isaac Sim's PhysX after one second of flight (checked in iteration 3)."""
+    """About 1 cm from Isaac Sim's PhysX after one second of flight."""
 
     def __init__(self, count: int, task: TaskConfig, device: str) -> None:
         self.physics_steps, self.step_s = task.physics_steps, task.dt_s / task.physics_steps

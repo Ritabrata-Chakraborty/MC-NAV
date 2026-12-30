@@ -147,7 +147,7 @@ def run_follow_up() -> None:
     print("FOLLOW-UP FINISHED", flush=True)
 
 
-# ── Stronger effort weights in the confirmed setting (PLAN.md, section 12) ───────────────────
+# ── Stronger effort weights in the confirmed setting ──────────────────────────
 def effort_arm(choice: dict, method: str, times: int) -> Arm:
     """single gets the discount of the tuned single; mc_gamma keeps its own discounts."""
     weight = times * Config.SETTINGS[choice["setting"]].get("effort_weight",
