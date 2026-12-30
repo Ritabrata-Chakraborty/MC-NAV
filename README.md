@@ -110,10 +110,6 @@ Run the whole study. Finished runs are skipped, so the same command continues a 
 
 Add `--list` to print the runs of a phase without starting them, and `scripts/queue.sh PHASE` to run it in a detached container. `python -m src.draw.plot` draws the plots of all finished runs.
 
-## Scope
-
-All flights are simulated, without air drag, motor noise or sensor delay. Nothing here has been tested on a real drone.
-
 ## Citation
 
 ```bibtex
