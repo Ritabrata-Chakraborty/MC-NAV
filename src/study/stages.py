@@ -2,6 +2,7 @@
 
 python -m src.study.stages no_her        screen, challenge, confirm, verdict
 python -m src.study.stages follow_up     HER on the main methods, then more seeds
+python -m src.study.stages effort        stronger effort weights in the confirmed setting
 python -m src.study.stages no_her --seeds 3  one more seed in the confirmation; choices stay
 python -m src.study.stages no_her --list     the runs known so far, without starting any
 Finished runs are skipped and interrupted ones resume, so the same command continues a phase.
@@ -26,6 +27,7 @@ SCREEN_UPDATES, CONFIRM_UPDATES = 400, 800
 HER_FIRST = ("mc_sum", "mc_gamma")  # HER goes on only if one of these learns faster with it
 MAIN_METHODS = ("single", "mc_sum", "mc_gamma")
 FOLLOW_SEEDS = range(FIRST_CONFIRM_SEED, FIRST_CONFIRM_SEED + 3)
+EFFORTS = (3, 4)  # times the setting's effort weight; the challenge stopped at 2
 SCREEN_METHODS = ("single", "mc_sum", "mc_gamma", "mc_norm", "mc_pcgrad")
 
 
@@ -145,6 +147,58 @@ def run_follow_up() -> None:
     print("FOLLOW-UP FINISHED", flush=True)
 
 
+# ── Stronger effort weights in the confirmed setting (PLAN.md, section 12) ───────────────────
+def effort_arm(choice: dict, method: str, times: int) -> Arm:
+    """single gets the discount of the tuned single; mc_gamma keeps its own discounts."""
+    weight = times * Config.SETTINGS[choice["setting"]].get("effort_weight",
+                                                            Config.TaskConfig.effort_weight)
+    discount = [change for change in choice["tuned"]["changes"] if change.startswith("ppo.gamma=")]
+    return Arm(f"{method}_effort_{times}", method,
+               (*(discount if method == "single" else ()), f"task.effort_weight={weight}"))
+
+
+def main_seeds(choice: dict, arms: list[Arm]) -> list[Job]:
+    return [Job("no_her/confirm", choice["setting"], arm, seed, CONFIRM_UPDATES)
+            for seed in FOLLOW_SEEDS for arm in arms]
+
+
+def effort_jobs(choice: dict) -> list[Job]:
+    """The two single critics, then the third seed of total_3."""
+    tuned = choice["tuned"]
+    total = Arm("total_3", "total_3", tuple(tuned["changes"]), tuple(tuned["replay"]))
+    return [*main_seeds(choice, [effort_arm(choice, "single", times) for times in EFFORTS]),
+            Job("no_her/confirm", choice["setting"], total, FOLLOW_SEEDS[-1], CONFIRM_UPDATES)]
+
+
+def effort_path() -> Path:
+    return Config.RESULTS_DIR / "no_her" / "effort.json"
+
+
+def decide_effort(choice: dict) -> int | None:
+    """Effort weight that the chosen method needs too, or None. Written once."""
+    if not effort_path().exists():
+        arms = compare.list_runs(Config.RESULTS_DIR / "no_her/confirm" / choice["setting"])
+        method, limits = arms[choice["method"]], choice["limits"]
+        singles = {f"single_effort_{times}": times for times in EFFORTS}
+        gaps = {name: compare.seed_gaps(method, arms[name], limits) for name in singles}
+        beaten = {name: compare.beats(gap) for name, gap in gaps.items()}
+        closest = compare.rank_singles({name: arms[name] for name in singles},
+                                       compare.mean_scores(method, limits), limits)[0]
+        effort_path().write_text(json.dumps({
+            "gaps": gaps, "is_beaten": beaten, "closest": closest,
+            "train_with": None if all(beaten.values()) else singles[closest]}, indent=2))
+        print("EFFORT DECISION", effort_path().read_text(), flush=True)
+    return json.loads(effort_path().read_text())["train_with"]
+
+
+def run_effort() -> None:
+    choice = read_choice()
+    run_jobs(effort_jobs(choice))
+    if times := decide_effort(choice):
+        run_jobs(main_seeds(choice, [effort_arm(choice, choice["method"], times)]))
+    print("EFFORT FINISHED", flush=True)
+
+
 # ── Choices between stages, kept in results/no_her/choice.json ───────────────
 def choice_path() -> Path:
     return Config.RESULTS_DIR / "no_her" / "choice.json"
@@ -246,6 +300,11 @@ def known_jobs(phase: str, seeds: int) -> Iterator[Job]:
         yield from hindsight_jobs(choice, [Arm(method, method) for method in HER_FIRST])
         yield from seed_jobs(choice)
         return
+    if phase == "effort":
+        yield from effort_jobs(choice)
+        if effort_path().exists() and (times := decide_effort(choice)):
+            yield from main_seeds(choice, [effort_arm(choice, choice["method"], times)])
+        return
     if phase == "no_her":
         yield from screen_jobs()
         if "method" in choice:
@@ -281,13 +340,16 @@ def run_phase(phase: str, seeds: int = CONFIRM_SEEDS) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("phase", choices=("no_her", "her", "follow_up"))
+    parser.add_argument("phase", choices=("no_her", "her", "follow_up", "effort"))
     parser.add_argument("--seeds", type=int, default=CONFIRM_SEEDS,
                         help="seeds of each method in the confirmation")
     parser.add_argument("--list", action="store_true", help="print the runs and stop")
     args = parser.parse_args()
-    if args.phase == "follow_up" and not args.list:
-        run_follow_up()
+    if args.phase in ("follow_up", "effort") and not args.list:
+        if args.phase == "follow_up":
+            run_follow_up()
+        else:
+            run_effort()
         return
     if args.list:
         for job in known_jobs(args.phase, args.seeds):

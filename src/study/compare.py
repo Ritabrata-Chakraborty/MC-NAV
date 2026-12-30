@@ -141,6 +141,12 @@ def wins(gaps: dict[str, dict[int, float]]) -> list[str]:
             and (key == "success" or keeps_success)]
 
 
+def beats(gaps: dict[str, dict[int, float]]) -> bool:
+    """a wins over b, and b wins on no measure in return."""
+    back = {key: {seed: -value for seed, value in gap.items()} for key, gap in gaps.items()}
+    return bool(wins(gaps)) and not wins(back)
+
+
 def is_matched(gaps: dict[str, dict[int, float]]) -> bool:
     """With every seed, b is worse than a by less than the margin on every measure."""
     return all(max(gaps[key].values()) < margin for key, margin in MARGINS.items())

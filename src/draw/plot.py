@@ -30,7 +30,12 @@ ARMS = {  # arm: label, color; the color belongs to the arm in every figure
     "mc_norm": ("Multi-critic, adaptive weights", "#f2a600"),
     "mc_pcgrad": ("Multi-critic, PCGrad", "#ee7fac"),
     "total_3": ("Three critics on the total", "#008a17"),
-    "single_tuned": ("Single critic, tuned", "#6a4ce2")}
+    "single_tuned": ("Single critic, tuned", "#6a4ce2"),
+    "single_effort_3": ("Single critic, tuned, effort x3", "#6a4ce2"),
+    "single_effort_4": ("Single critic, tuned, effort x4", "#6a4ce2"),
+    "mc_gamma_effort_3": ("Own discounts, effort x3", "#00b894"),
+    "mc_gamma_effort_4": ("Own discounts, effort x4", "#00b894")}
+STYLES = {arm: {"3": "--", "4": ":"}.get(arm.rpartition("_effort_")[2], "-") for arm in ARMS}
 MEASURES = {"success": "Success (%)", "smooth": "Smooth Success (%)", "fast": "Fast Success (%)"}
 DENSITY = [config.density * 100 for config in Config.MAPS.values()]
 HIT_NAMES = {2: "Static Blocks", 3: "Moving Blocks", 4: "Room"}  # outcome codes of nav_env.py
@@ -200,8 +205,8 @@ def draw_curves(axis: plt.Axes, group: Group, getter: Getter) -> bool:
             continue
         x, mean, low, high = zip(*points)
         label, color = ARMS[arm]
-        axis.plot(x, mean, color=color, label=label, marker="o" if len(x) < 10 else None,
-                  markersize=5, markeredgecolor="white")
+        axis.plot(x, mean, STYLES[arm], color=color, label=label,
+                  marker="o" if len(x) < 10 else None, markersize=5, markeredgecolor="white")
         axis.fill_between(x, low, high, color=color, alpha=0.15, linewidth=0)
         is_drawn = True
     return is_drawn
@@ -232,14 +237,19 @@ def plot_panels(group: Group, panels: dict[str, Getter], columns: int, title: st
 def finish(figure: plt.Figure, group: Group, title: str, path: Path) -> None:
     """Title, one legend for all panels, and the file."""
     height = figure.get_figheight()
-    handles = [plt.Line2D([], [], color=ARMS[arm][1], label=ARMS[arm][0] if len(group.seeds) == 1
-                          else f"{ARMS[arm][0]} (seeds {', '.join(map(str, sorted(runs)))})")
-               for arm, runs in group.runs.items()]
+    handles = []
+    for arm, runs in group.runs.items():
+        label, color = ARMS[arm]
+        if len(group.seeds) > 1:
+            label += f" (seeds {', '.join(map(str, sorted(runs)))})"
+        handles.append(plt.Line2D([], [], color=color, linestyle=STYLES[arm], label=label))
     figure.suptitle(title, x=0.01, y=1 - 0.08 / height, ha="left", va="top", fontsize=13,
                     fontweight="bold")
+    columns = 4 if figure.get_figwidth() > 13 else 3
+    rows = max(2, -(-len(handles) // columns))
     figure.legend(handles=handles, loc="upper left", bbox_to_anchor=(0.0, 1 - 0.32 / height),
-                  ncol=4 if figure.get_figwidth() > 11 else 3, fontsize=9)
-    figure.tight_layout(rect=(0, 0, 1, 1 - 0.85 / height))
+                  ncol=columns, fontsize=9)
+    figure.tight_layout(rect=(0, 0, 1, 1 - (0.47 + 0.19 * rows) / height))
     path.parent.mkdir(parents=True, exist_ok=True)
     figure.savefig(path)
     print("PLOT", path)
@@ -255,8 +265,8 @@ def draw_density(axis: plt.Axes, group: Group) -> None:
                 won = last["outcome"] == compare.SUCCESS
                 rows.append([100 * won[last["level"] == k].mean() for k in range(len(DENSITY))])
         if rows:
-            axis.plot(DENSITY, np.mean(rows, 0), "-o", color=ARMS[arm][1], markersize=5,
-                      markeredgecolor="white")
+            axis.plot(DENSITY, np.mean(rows, 0), STYLES[arm], marker="o", color=ARMS[arm][1],
+                      markersize=5, markeredgecolor="white")
     axis.set(title="Success by Density, Last Evaluation (%)", ylim=(0, 100))
     axis.annotate("Density (% of volume)", (1, 0.03), xycoords="axes fraction", ha="right",
                   color=MUTED, fontsize=8.5)
@@ -324,8 +334,9 @@ def plot_tradeoff(group: Group, singles: dict[str, dict[int, Path]], title: str,
             label, color = (arm.removeprefix("single_"), ARMS["single"][1]) if is_try else ARMS[arm]
             axis.plot(x, y, "o", color="white" if is_try else color, markeredgecolor=color,
                       markersize=8, markeredgewidth=1.5)
-            axis.annotate(label, (x, y), (7, 4), textcoords="offset points", fontsize=8.5,
-                          color=MUTED if is_try else INK)
+            below = arm.endswith("_effort_4")  # its label may meet that of effort x3
+            axis.annotate(label, (x, y), (7, -11 if below else 4), textcoords="offset points",
+                          fontsize=8.5, color=MUTED if is_try else INK)
         axis.set_xlabel(name)
         axis.margins(0.15)
     axes[0].set_ylabel("Success (%)")

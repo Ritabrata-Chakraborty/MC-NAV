@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Run one phase of the study in a detached Docker container on the lab. The same command continues it.
-# Usage: scripts/queue.sh no_her|her|follow_up [--seeds 3]        Stop with: docker stop mcnav-queue
+# Run one phase of the study in a detached Docker container. The same command continues it.
+# Usage: scripts/queue.sh no_her|her|follow_up|effort [--seeds 3]
+# Stop with: docker stop mcnav-queue
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-phase="${1:?usage: queue.sh no_her|her|follow_up [--seeds 3]}"
+phase="${1:?usage: queue.sh no_her|her|follow_up|effort [--seeds 3]}"
 shift
 cd "$ROOT"
 mkdir -p results/logs

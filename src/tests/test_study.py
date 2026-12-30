@@ -216,3 +216,47 @@ def test_follow_up_order(results, monkeypatch, helps):
     assert {job.updates for job in started} == {800}
     plot.main()
     assert (results / "her/plots/speed_fast.png").exists()
+
+
+@pytest.mark.parametrize("jerks, train_with", [
+    ({3: 60, 4: 60}, None), ({3: 60, 4: 50}, 4), ({3: 45, 4: 60}, 3)])
+def test_effort_runs(results, monkeypatch, jerks, train_with):
+    """mc_gamma flies with jerk 52: it beats 60, matches 50 and loses to 45."""
+    choice = {"method": "mc_gamma", "setting": "fast", "limits": LIMITS, "tuned": {
+        "name": "single_cross_1", "replay": [],
+        "changes": ["ppo.gamma=0.9975", "task.effort_weight=2.0"]}}
+    (results / "no_her").mkdir()
+    stages.choice_path().write_text(json.dumps(choice))
+    started = []
+
+    def fake_training(jobs):
+        for job in jobs:
+            if (job.path / "final.pt").exists():
+                continue
+            parse_args(job.command())
+            started.append(job)
+            times = int(job.arm.name[-1]) if "_effort_" in job.arm.name else 0
+            write_run(job, 90, jerks[times] if job.arm.method == "single" and times else 52)
+    monkeypatch.setattr(stages, "run_jobs", fake_training)
+    fake_training([*stages.confirm_jobs(choice, "no_her", 2), *stages.seed_jobs(choice)])
+    started.clear()
+    stages.run_effort()
+    assert [(job.arm.name, job.seed) for job in started[:7]] == [
+        *((f"single_effort_{k}", seed) for seed in (100, 101, 102) for k in (3, 4)),
+        ("total_3", 102)]
+    assert started[0].arm.changes == ("ppo.gamma=0.9975", "task.effort_weight=3.0")
+    assert started[6].arm.changes == ("ppo.gamma=0.9975", "task.effort_weight=2.0")
+    extra = [(job.arm.name, job.arm.changes, job.seed) for job in started[7:]]
+    name, change = f"mc_gamma_effort_{train_with}", f"task.effort_weight={train_with}.0"
+    assert extra == [(name, (change,), seed) for seed in (100, 101, 102) if train_with]
+    assert {(job.setting, job.updates) for job in started} == {("fast", 800)}
+    assert len(list(stages.known_jobs("effort", 2))) == len(started)
+    count = len(started)
+    stages.run_effort()  # the decision stays and nothing runs again
+    assert len(started) == count
+
+
+def test_a_trade_off_is_not_a_clear_win():
+    assert compare.beats(gap((3, 5)))
+    assert not compare.beats(gap((0, 0), smooth=(9, 11), fast=(-9, -11)))
+    assert not compare.beats(gap((1, -1)))
